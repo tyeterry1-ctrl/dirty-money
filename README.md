@@ -115,4 +115,4 @@ The zip also has ViceHook and ViceMenu 0.26.0 (see Credits).
 - The way the app is drawn on the phone follows an idea from PandaMart. No PandaMart code or files are included.
 - VISE by letilav0 ([github.com/letilav0/VISE](https://github.com/letilav0/VISE)) is not included. The optional installer
   downloads it from VISE's own release.
-- Made by tyeterry1-ctrl with Claude (Anthropic).
+- Made by tyeterry1-ctrl with Claude (Anthropic) and Codex (OpenAI).
