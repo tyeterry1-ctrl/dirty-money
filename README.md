@@ -11,6 +11,14 @@ Everything runs from **Sunset Holdings**, an app on your in-game phone.
 **[Download the latest version](../../releases/latest)** (the zip under Assets). Needs GTA VI 1.0.2.1 on VODKA,
 offline story mode only.
 
+## Update notices
+
+Sunset Holdings shows a Dirty Money update notice when a newer stable version is available. Select it for the GitHub release address.
+
+With ViceHook update checks enabled, HardmodeUpdates.asi sends a background HTTPS HEAD request to github.com/tyeterry1-ctrl/dirty-money/releases/latest at startup, at most once per 24 hours. It reads the version from the redirect without following it. No save data is sent. The last successful result is kept locally if the connection fails. No files are downloaded or installed automatically.
+
+To turn off checks, set check=0 under [updates] in mods/ViceHook.ini and restart the game. This also disables ViceHook's own update checks. If you haven't enabled checks, the plugin stays offline.
+
 ## Gang pickups and deliveries
 
 Open **Sunset Holdings → Gangs**, pick a gang and request a van. Meet it within five minutes and stand behind it on foot. Choose one stash or all eligible stashes. The gang takes 10%, or 5% at Friendly reputation (40+).
@@ -102,7 +110,7 @@ Everything in the zip that the mod adds is here:
 
 - [`scripts`](scripts): the game scripts
 - [`phone`](phone): the Sunset Holdings phone app for VISE
-- [`plugins`](plugins): the five game plugins, with how to rebuild them and their checksums
+- [`plugins`](plugins): the six game plugins, with how to rebuild them and their checksums
 - [`installer`](installer): Install.cmd, Uninstall.cmd and the optional VISE installer
 
 The zip also has ViceHook and ViceMenu 0.26.0 (see Credits).

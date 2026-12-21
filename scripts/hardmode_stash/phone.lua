@@ -8,6 +8,20 @@ return function(c)
     local app,layer,last,shown=0,nil,nil,false
     local screen,row,top,armed,ask=nil,1,1,false,nil
     local held={}
+    -- Read only when opening the app. Keep the current list stable during navigation.
+    local update
+    local function releaseNotice()
+        local tag=(vh.read_file("update.txt") or ""):match("^%d+%s+(%d+%.%d+%.%d+)%s*$")
+        if not tag or #tag>17 then return end
+        local current=(vh.read_file("manifest.ini") or ""):match("version%s*=%s*(%d+%.%d+%.%d+)")
+        if not current then return end
+        local installed=current:gmatch("%d+")
+        for n in tag:gmatch("%d+") do
+            local a,b=tonumber(n),tonumber(installed())
+            if a>b then return tag end
+            if a<b then return end
+        end
+    end
     local INK,SOFT,WHITE,PINK,LINE,PAPER,RED=0x21143AFF,0x73668AFF,0xFFFFFFFF,0xC2267FFF,0xEAE2F1FF,0xF8F4FBFF,0xC9351EFF
     local function box(x,y,w,h,colour,r) vh.draw.gradient(x,y,w,h,colour,colour,false,r or 0.018) end
     local function fit(s,n) return utf8.len(s) and utf8.len(s)>n and s:sub(1,(utf8.offset(s,n) or n+1)-1).."..." or s end
@@ -32,6 +46,10 @@ return function(c)
         if screen=="home" then
             local g=c.goal and c.goal()
             if g then out[1]={title=g.title,sub=g.sub,right=g.right,dot=0x78C850FF,go=function() open("goals") end} end
+            if update then
+                out[#out+1]={title="Dirty Money update",sub="Available on GitHub",right="v"..update,dot=PINK,
+                    go=function() c.note("Dirty Money v"..update.."  |  github.com/tyeterry1-ctrl/dirty-money/releases/latest") end}
+            end
             for i,p in ipairs(h.rows) do out[#out+1]={title=p.name,sub=p.role,right=dollars(p.balance),dot=p.colour,go=function() P.place=p.id open("place") end} end
             if h.slot then out[#out+1]={title="Buy another slot",sub="Own up to "..(h.slots+1).." places",right=dollars(h.slot),dot=0xD9A520FF,
                 go=function() ask={text="Buy a property slot?",detail=dollars(h.slot).." from BuckMe, or bag and wallet",yes="Buy",run=c.slot} end} end
@@ -155,6 +173,8 @@ return function(c)
     local function launch()
         if screen then return end
         if c.busy() then return c.note("The stash is busy. Try again in a moment.") end
+        local ok,tag=pcall(releaseNotice)
+        update=ok and tag or nil
         open("home")
         armed=false
         vh.after(250,function() armed=true end)

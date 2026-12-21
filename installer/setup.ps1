@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $src = Join-Path $here 'files'
 $official = '7fa334ed8c5074491f20e02967de9ca5b97489c12d2c0473b1195c2a40698596'  # ViceHook 0.26.0 as released
-$plugins = 'HardmodeBag.asi', 'HardmodeSave.asi', 'HardmodeScreen.asi', 'HardmodeWallet.asi', 'ModmeeFix.asi'
+$plugins = 'HardmodeBag.asi', 'HardmodeSave.asi', 'HardmodeScreen.asi', 'HardmodeWallet.asi', 'ModmeeFix.asi', 'HardmodeUpdates.asi'
 $keep = 'settings.json', 'store.json'   # only put there when missing, so an update keeps the player's own
 function Say([string]$t, [string]$c = 'Gray') { Write-Host $t -ForegroundColor $c }
 function Stop-Here([string]$t) { Say ''; Say $t 'Red'; exit 1 }
@@ -37,7 +37,7 @@ function Find-Vodka {
 }
 
 Say ''
-Say 'Dirty Money 0.38.3' 'Magenta'
+Say 'Dirty Money 0.38.4' 'Magenta'
 Say 'For GTA VI offline story mode on VODKA.'
 Say ''
 if (-not $Folder) { $Folder = Find-Vodka }
