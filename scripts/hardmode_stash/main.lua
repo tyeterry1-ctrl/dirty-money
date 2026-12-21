@@ -992,6 +992,7 @@ local function settingRows()
         {title="Pay with bag loot",sub="Press B when you buy a place",right=onOff(extras.switch("bag")),go=flip("bag")},
         {title="Collect BuckMe money",sub="Laundered money always stays",right=onOff(extras.switch("sweep")),go=flip("sweep")},
         {title="Sounds",sub="Plays when you move cash",right=onOff(cfg.soundEnabled),go=function() option("soundEnabled") end},
+        {title="Gang jobs",sub="Random jobs use your reputation",right=gangs and gangs.jobMode() or "Off",go=function() if gangs then gangs.jobMode(true) end end},
         {title="Lock when badly hurt",sub="No stash use below half health",right=onOff(cfg.combatBlock),go=function() option("combatBlock") end},
         {title="Reset savings too",sub="Also empties Family Savings",right=onOff(extras.switch("savings")),go=flip("savings")},
         {title="Laundering time",sub="In game time, for the next batch",right=extras.washTime(),go=function() extras.washTime(true) end},
@@ -1004,6 +1005,7 @@ local function phoneApp()
     return require("phone")({dollars=dollars,note=note,slot=buySlot,pin=function(i) setPin(i) end,
         settings=settingRows,
         gangs=gangs and gangs.rows,
+        pickup=gangs and gangs.pickupRows,
         goal=function() return goals and data.career and goals.current() or nil end,
         goals=function() return goals.rows() end,
         upgrades=function(i) local p=data.properties[i]             local out=p and baseRate(p) and extras.washRows(i) or {}
@@ -1255,6 +1257,12 @@ local function onLoad()
         return require("gangs")({note=note,dollars=dollars,copy=copy,commit=function(d) return commit(d) end,pay=pay,buck=payPlace,
             buckOnly=function(d,cost,text) extras.buckPay(d,cost,text,function() note("BuckMe needs more than "..dollars(cost).." for that.") end) end,earn=earn,places=jobPlaces(),handle=handle,count=function(d,k) if goals then goals.bump(d,k) end end,
             get=function() return data end,name=propertyName,close=function() if app then app.close() end end,
+            capacity=capacityOf,loot=extras.stash,
+            fit=function(me)
+                local hp=native("ENTITY::GET_ENTITY_HEALTH",me)
+                local max=native("PED::GET_PED_MAX_HEALTH",me)
+                return hp and hp>0 and (not cfg.combatBlock or max and max>0 and hp*2>=max)
+            end,
             busy=function() return locked or flight~=nil or extras.active() end,
             phoneOpen=function() return phoneOpen or app~=nil and app.active() end,
             turf=function(p,list)

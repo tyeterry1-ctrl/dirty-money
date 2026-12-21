@@ -130,7 +130,28 @@ rebuild=function()
             if save(book.forget(readings,hex(id))) then vh.notify("Price forgotten. Enter a bag value to learn it again.") end
         end)
     end
-    if #ids==0 then list:info("No prices yet.") end
+    for i,o in ipairs(readings) do
+        local missing,units=false,0
+        for id,n in pairs(o.stacks) do
+            if not prices[tonumber(id,16)] then missing=true end
+            units=units+n
+        end
+        if missing then
+            local armed
+            list:action(("Mix #%d   %d items   $%d"):format(i,units,o.total),function()
+                if readings[i]~=o then return end
+                if not armed then
+                    armed=true
+                    vh.after(6000,function() armed=false end)
+                    return vh.notify("Pick again to forget this bag total.")
+                end
+                local copy={table.unpack(readings)}
+                table.remove(copy,i)
+                save(copy)
+            end)
+        end
+    end
+    if #readings==0 then list:info("No prices yet.") end
 end
 rebuild()
 local function unknown(stacks)
@@ -138,7 +159,26 @@ local function unknown(stacks)
     for _,s in ipairs(stacks) do if not prices[s.id] then out[#out+1]=s end end
     return out
 end
--- told(all prices known now): asked for by another mod, which then says what happens next
+local function mixed(stacks)
+    if #unknown(stacks)==0 then return nil end
+    local total=book.exact(readings,count(stacks))
+    if not total or total>100000000 then return nil end
+    local minimum=0
+    for _,s in ipairs(stacks) do minimum=minimum+s.qty*(prices[s.id] or 1) end
+    return total>=minimum and total or nil
+end
+local function quote(stacks,credit,price)
+    local total=mixed(stacks)
+    if not total then return plan(stacks,prices,credit,price) end
+    if math.type(price)~="integer" or price<=0 or math.type(credit)~="integer" or credit<0 then return nil,"Invalid price or credit." end
+    local cost=price>credit and total or 0
+    if price-credit>total then return nil,"Not enough loot and credit." end
+    local take={}
+    if cost>0 then
+        for _,s in ipairs(stacks) do take[#take+1]={id=s.id,qty=s.qty,each=prices[s.id] or 0} end
+    end
+    return {bundle=cost>0,take=take,loot=cost,creditBefore=credit,creditAfter=credit+cost-price,bag=total,bagAfter=total-cost}
+end
 local function teach(told)
     scan(function(before,why)
         if not before then return vh.notify(why) end
@@ -160,10 +200,11 @@ local function teach(told)
                 for _,s in ipairs(missing) do
                     if prices[s.id] then lines[#lines+1]=string.format("Learned %08X = $%d each",s.id,prices[s.id]) end
                 end
-                if left>0 then lines[#lines+1]=left.." types still unknown. Enter the value again after the bag changes."
+                if mixed(bag.stacks) then lines[#lines+1]="Whole bag saved for $"..total..". Enter a new total if the mix changes."
+                elseif left>0 then lines[#lines+1]="Check your bag total in Loot prices."
                 elseif #lines==0 then lines[1]="That matches every price. All good." end
                 for _,l in ipairs(lines) do vh.log(l) end
-                if told then vh.notify(lines[1]) return told(left==0) end
+                if told then vh.notify(lines[1]) return told(left==0 or mixed(bag.stacks)~=nil) end
                 show(lines)
             end)
         end)
@@ -183,28 +224,29 @@ vh.on("hardmode:loot:quote",function(_,q)
     if type(q)~="table" or math.type(q.id)~="integer" then return end
     scan(function(bag,why)
         local p
-        if bag then p,why=plan(bag.stacks,prices,q.credit,q.price) end
+        if bag then p,why=quote(bag.stacks,q.credit,q.price) end
         if not p then return answer(q.id,{ok=false,why=why}) end
         local take={}
         for _,t in ipairs(p.take) do take[#take+1]={id=t.id,qty=t.qty,each=t.each} end
-        answer(q.id,{ok=true,guid=bag.guid,stacks=pack(bag),take=take,loot=p.loot,creditAfter=p.creditAfter,bagAfter=p.bagAfter})
+        answer(q.id,{ok=true,guid=bag.guid,stacks=pack(bag),take=take,loot=p.loot,creditAfter=p.creditAfter,bagAfter=p.bagAfter,bundle=p.bundle})
     end)
 end)
 vh.on("hardmode:loot:read",function(_,q)
     if type(q)~="table" or math.type(q.id)~="integer" then return end
     scan(function(bag,why)
-        vh.emit("hardmode:loot:bag",bag and {id=q.id,ok=true,guid=bag.guid,stacks=pack(bag)} or {id=q.id,ok=false,why=why})
+        vh.emit("hardmode:loot:bag",bag and {id=q.id,ok=true,guid=bag.guid,stacks=pack(bag),bundle=mixed(bag.stacks)} or {id=q.id,ok=false,why=why})
     end)
 end)
 local credits,credit={0,100,200,300},0
 local function preview(name,price)
     scan(function(bag,why)
         local p
-        if bag then p,why=plan(bag.stacks,prices,credit,price) end
+        if bag then p,why=quote(bag.stacks,credit,price) end
         local lines={string.format("%s: $%d",name,price)}
         if p then
             if #p.take==0 then lines[2]="Takes no loot, credit covers it" end
-            for _,t in ipairs(p.take) do lines[#lines+1]=string.format("Take %d of %d  %08X at $%d",t.qty,t.of,t.id,t.each) end
+            if p.bundle then lines[#lines+1]="Take the whole bag"
+            else for _,t in ipairs(p.take) do lines[#lines+1]=string.format("Take %d of %d  %08X at $%d",t.qty,t.of,t.id,t.each) end end
             lines[#lines+1]=string.format("Loot taken: $%d",p.loot)
             lines[#lines+1]=string.format("Loot credit: $%d -> $%d",p.creditBefore,p.creditAfter)
             lines[#lines+1]=string.format("Bag: $%d -> $%d",p.bag,p.bagAfter)
@@ -227,7 +269,8 @@ page:action("What's in the bag",function()
             if each then sum=sum+each*s.qty else known=false end
             lines[#lines+1]=string.format("%08X x%d  %s",s.id,s.qty,each and "$"..each.." each" or "price unknown")
         end
-        lines[#lines+1]=(known and "Total: $" or "Known loot only: $")..sum
+        local total=mixed(bag.stacks)
+        lines[#lines+1]=total and ("Whole bag only: $"..total) or (known and "Total: $" or "Known loot only: $")..sum
         if known then lines[#lines+1]="If the HUD differs, use Enter bag value." end
         show(lines)
     end)
@@ -250,18 +293,23 @@ local function watch()
     local inv=inventory()
     if not inv then current=nil return end
     if current and current.inv==inv then
-        local found=0
+        local stacks={}
         for i=0,63 do
             local out=child(inv,current.buffer,i)
             if not out then break end
-            found=found+1
-            local id=out:u32(16)
-            if not prices[id] and not told[id] then
-                told[id]=true
-                vh.notify(string.format("New loot %08X. Enter the bag value in Bag Pay to learn its price.",id))
-            end
+            stacks[#stacks+1]={id=out:u32(16),qty=out:i64(48)}
         end
-        if found>0 then return end
+        if #stacks>0 then
+            local missing=unknown(stacks)
+            if #missing>0 and not mixed(stacks) then
+                local notify=false
+                for _,s in ipairs(missing) do
+                    if not told[s.id] then notify=s.id told[s.id]=true end
+                end
+                if notify then vh.notify(("New loot %08X. Enter the total shown on the HUD in Bag Pay."):format(notify)) end
+            end
+            return
+        end
         current=nil
     end
     idle=idle-1

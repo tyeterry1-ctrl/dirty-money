@@ -38,10 +38,14 @@ return function(c)
     local function standing(n) return n>=60 and "Allies" or n>=40 and "Friendly" or n>=0 and "Neutral" or n>-40 and "Unfriendly" or "Hostile" end
 
     -- Switches. Fights start off until the test fight has been seen to work.
-    local names={ambush=false,raids=false,police=true,supplies=true}
+    local names={ambush=false,raids=false,police=true,supplies=true,manual=false}
     local on={}
     for k,v in pairs(names) do on[k]=vh.store.get("gang_"..k,v)==true end
     local function flip(k) on[k]=not on[k] vh.store.set("gang_"..k,on[k]) end
+    function G.jobMode(toggle)
+        if toggle then flip("manual") end
+        return on.manual and "Choose" or "Random"
+    end
 
     -- Changes made by events wait until no money is moving.
     local queue={}
@@ -83,6 +87,7 @@ return function(c)
 
     -- People -------------------------------------------------------------------
     local fight,run,raid,owed,lastFoe
+    local seeking=false
     -- Mission event listeners make ViceHook scan the heaps continuously.
     -- Query only for a winning roll, once per tick, and skip uncertain events.
     local freeRoam
@@ -660,6 +665,7 @@ return function(c)
         for _,g in ipairs(gangs) do if model:find(g[1],1,true) then return g[1],model end end
     end
     local function ours(e)
+        if run and run.courier==e then return true end
         if fight then for _,l in ipairs({fight.foes,fight.allies}) do for _,x in ipairs(l) do if x.ped==e then return true end end end end
         return false
     end
@@ -797,9 +803,28 @@ return function(c)
             vh.log(("Waiting there: %d of them, %d friends%s"):format(#p.foes,#p.allies,force and ", close by" or ""))
         end)
     end
+    local leaving={} -- people who walk or drive off, released a little later
+    local function sendVanAway(r)
+        local target=native("ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS",r.van,{x=0,y=350,z=0})
+        local model=native("ENTITY::GET_ENTITY_MODEL",r.van) or 0
+        native("TASK::TASK_VEHICLE_DRIVE_TO_COORD",r.courier,r.van,target,16.0,0,model,786468,10.0,-1.0)
+    end
     local function stopRun()
         local r=run
         unpin(r) run=nil
+        if r and r.kind=="pickup" and r.van and exists(r.van) then
+            pcall(native,"VEHICLE::SET_VEHICLE_HANDBRAKE",r.van,false)
+            if r.ready and r.courier then
+                if alive(r.van) and alive(r.courier) and inVan(r.courier,r.van) then
+                    local ok,why=pcall(sendVanAway,r)
+                    if not ok then vh.log("Courier departure failed: "..tostring(why)) end
+                end
+                -- Keep the pair together, then let traffic cleanup handle both, even in sight.
+                leaving[#leaving+1]={at=vh.ticks()+30000,foes={{ped=r.courier}},cars={{van=r.van}},courier=true}
+                return
+            end
+        end
+        if r and r.courier then pcall(remove,r.courier) end
         if r and fight and fight.run==r then finish(fight) end
         clearPre(r)
         for _,x in ipairs(r and r.friends or {}) do unpin(x) pcall(remove,x.ped,"ENTITY::SET_PED_AS_NO_LONGER_NEEDED") end
@@ -1185,7 +1210,6 @@ return function(c)
     end
     local jobText={drugs="pick up the drugs at ",defend="guard their stash at ",war="join their war at ",hit="a rival boss is at ",
         steal="steal the van at ",debt="collect a debt at ",rob="rob the stash at "}
-    local leaving={} -- people who walk or drive off, removed a little later
     -- The getaway --------------------------------------------------------------
     -- A car waits near a side street. Once you're in it an alarm goes off somewhere. Three of the gang run out
     -- and get in, the police come, you lose them, then drop the crew off.
@@ -1270,7 +1294,43 @@ return function(c)
         aim(bank[3],bank[4],0,"Pager: crew pickup at "..bank[2]..".")
         pcall(vh.audio.play,"pager.wav")
     end
-    -- The crew runs to the car. Anyone still outside after 10 s is put in.
+    -- Direct seating is only a fallback for stuck or displaced passengers.
+    local function seatPassenger(r,x)
+        for offset=0,2 do
+            local seat=(x.seat+offset)%3
+            if native("VEHICLE::IS_VEHICLE_SEAT_FREE",r.van,seat)==true then
+                native("TASK::CLEAR_PED_TASKS_IMMEDIATELY",x.ped,true,false)
+                native("PED::SET_PED_INTO_VEHICLE",x.ped,r.van,seat)
+                x.seat=seat
+                return
+            end
+        end
+    end
+    local function enterPassenger(r,x)
+        if native("VEHICLE::IS_VEHICLE_SEAT_FREE",r.van,x.seat)~=true then return end
+        local ok,why=pcall(native,"TASK::TASK_ENTER_VEHICLE",x.ped,r.van,10000,x.seat,2.0,0)
+        if not ok then vh.log("Getaway: entry failed: "..tostring(why)) end
+    end
+    local function guardDriver(r)
+        if run~=r or r.stage~=3 or not alive(r.van) then return end
+        for _,x in ipairs(r.crew) do
+            local ped=x.ped
+            if alive(ped) and not inVan(ped,r.van) then
+                local jacking=native("PED::IS_PED_JACKING",ped)==true
+                local driver=native("PED::IS_PED_GETTING_INTO_A_VEHICLE",ped)==true
+                    and native("PED::GET_SEAT_PED_IS_TRYING_TO_ENTER",ped)==-1
+                if jacking or driver then
+                    native("TASK::CLEAR_PED_TASKS_IMMEDIATELY",ped,true,false)
+                    vh.log("Getaway: interrupted driver takeover, passenger "..x.seat)
+                    if not x.retried then
+                        x.retried=true
+                        enterPassenger(r,x)
+                    else seatPassenger(r,x) end
+                end
+            end
+        end
+        if vh.ticks()-r.boarding<16000 then vh.after(60,function() guardDriver(r) end) end
+    end
     local function board(r,me)
         r.stage,r.boarding=3,vh.ticks()
         local pre=r.pre
@@ -1294,9 +1354,9 @@ return function(c)
             end
             if spot then native("ENTITY::SET_ENTITY_COORDS",x.ped,spot,false,false,false,false,0.0) r.moved=(r.moved or 0)+1 end
             x.seat=i-1
-            local ok,why=pcall(native,"TASK::TASK_ENTER_VEHICLE",x.ped,r.van,-1,x.seat,2.0,0)
-            if not ok then vh.log("Getaway: run order failed: "..tostring(why)) end
+            enterPassenger(r,x)
         end
+        vh.after(60,function() guardDriver(r) end)
         vh.log(("Getaway: %d of %d crew moved to a hidden spot by the car"):format(r.moved or 0,#r.crew))
         r.far=nil
         note("Stop and wait for them to get in.")
@@ -1370,28 +1430,24 @@ return function(c)
                 if alive(x.ped) and not inVan(x.ped,r.van) and carAt then
                     local p=native("ENTITY::GET_ENTITY_COORDS",x.ped,false)
                     local d=p and metres(p,carAt)
-                    -- They open the door themselves. Only someone stuck at the door for 4 s, or not 2 m closer after 6 s, is put in.
+                    -- Give the door animation time to finish before recovering a stuck passenger.
                     local now=vh.ticks()
                     if d and now-r.boarding>1000 and not x.from then x.from=d end
                     if d and d<4.5 then x.door=x.door or now else x.door=nil end
-                    if d and (x.door and now-x.door>4000 or x.from and now-r.boarding>6000 and d>x.from-2) then
-                        native("PED::SET_PED_INTO_VEHICLE",x.ped,r.van,x.seat or 0)
-                        r.stuck=(r.stuck or 0)+1
+                    if d and (x.door and now-x.door>4000 or not x.door and x.from and now-r.boarding>6000 and d>x.from-2 or now-r.boarding>15000) then
+                        seatPassenger(r,x)
                     end
                 end
             end
-            if crewIn(r)>=crewAlive(r) then vh.log(("Getaway: crew in after %.1f s, %d put in by the mod"):format((vh.ticks()-r.boarding)/1000,r.stuck or 0)) return seated(r,me) end
+            if crewIn(r)>=crewAlive(r) then vh.log(("Getaway: crew seated as passengers after %.1f s"):format((vh.ticks()-r.boarding)/1000)) return seated(r,me) end
             if not r.far and vh.ticks()-r.boarding>4000 and carAt then
                 r.far={}
                 for _,x in ipairs(r.crew) do local p=alive(x.ped) and native("ENTITY::GET_ENTITY_COORDS",x.ped,false) r.far[#r.far+1]=p and ("%.0f"):format(metres(p,carAt)) or "-" end
                 vh.log("Getaway: crew metres from the car after 4 s: "..table.concat(r.far," "))
             end
-            if vh.ticks()-r.boarding>15000 then
-                for _,x in ipairs(r.crew) do
-                    if alive(x.ped) and not inVan(x.ped,r.van) then native("PED::SET_PED_INTO_VEHICLE",x.ped,r.van,x.seat or 0) end
-                end
-                vh.log("Getaway: crew put in after 15 s")
-                return seated(r,me)
+            if vh.ticks()-r.boarding>15000 and not r.seatWarning then
+                r.seatWarning=true
+                note("Waiting for free passenger seats. Keep the car stopped.")
             end
             return
         end
@@ -1402,7 +1458,7 @@ return function(c)
             if carAt and alive(x.ped) and not inVan(x.ped,r.van) then
                 local p=native("ENTITY::GET_ENTITY_COORDS",x.ped,false)
                 if p and metres(p,carAt)<8 and (native("ENTITY::GET_ENTITY_SPEED",r.van) or 0)<6 then
-                    native("PED::SET_PED_INTO_VEHICLE",x.ped,r.van,x.seat or 0)
+                    seatPassenger(r,x)
                     if not r.back then r.back=true vh.log("Getaway: put someone back in the car") end
                 end
             end
@@ -1459,7 +1515,7 @@ return function(c)
                     local seen=not now and me and exists(x.ped) and native("ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY",me,x.ped,true,false)==true
                     -- The getaway crew is never let go where it can be seen: they'd come back for the car
                     if seen and l.patient and vh.ticks()<l.at+60000 then leaving[#leaving+1]={at=vh.ticks()+3000,foes={x},cars={},patient=true,first=l.at}
-                    else pcall(remove,x.ped,seen and "ENTITY::SET_PED_AS_NO_LONGER_NEEDED" or nil) end
+                    else pcall(remove,x.ped,(seen or l.courier) and "ENTITY::SET_PED_AS_NO_LONGER_NEEDED" or nil) end
                 end
                 for _,car in ipairs(l.cars) do pcall(remove,car.van,"ENTITY::SET_VEHICLE_AS_NO_LONGER_NEEDED") end
             end
@@ -1565,8 +1621,232 @@ return function(c)
             payJob(r,12,r.foe and 10 or 5,r.foe~=nil)
         else change(function(_,w) w.stock[r.id]=100 end,"Supplies delivered. Back to full.") end
     end
+    -- The courier is a temporary job. No cash is held by a spawned entity.
+    local pickup={}
+    function pickup.fee(k) return rep(k)>=40 and 5 or 10 end
+    function pickup.room(p,delivery)
+        if p.rate or p.id=="345857" or p.kind=="business" then return end
+        if delivery then return p.balance end
+        return math.max(0,(c.capacity(p) or 1000000000)-p.balance)
+    end
+    function pickup.space(d,id,delivery)
+        local total,slots=0,{}
+        for _,p in ipairs(d.properties) do
+            local room=pickup.room(p,delivery)
+            if room and room>0 and (not id or p.id==id) then
+                slots[#slots+1]={p=p,room=room}
+                total=total+room
+            end
+        end
+        return total,slots
+    end
+    function pickup.net(r,value) return value-value*r.fee//100 end
+    function pickup.limit(r)
+        return pickup.space(c.get(),r.id)*100//(100-r.fee)
+    end
+    -- Divide across the eligible balances (delivery) or spare capacity (pickup).
+    -- Work on a copy so the fee, all debits and the bag credit commit together.
+    function pickup.move(r,d,gross)
+        local room,slots=pickup.space(d,r.id,r.delivery)
+        local net=pickup.net(r,gross)
+        local left=r.delivery and gross or net
+        if left<=0 or left>room then return false end
+        table.sort(slots,function(a,b)
+            if a.room==b.room then return a.p.id<b.p.id end
+            return a.room<b.room
+        end)
+        for i,s in ipairs(slots) do
+            local count=#slots-i+1
+            local n=math.min(s.room,(left+count-1)//count)
+            s.p.balance=s.p.balance+(r.delivery and -n or n)
+            left=left-n
+        end
+        assert(left==0)
+        if r.delivery then d.carry=(d.carry or 0)+net end
+        return true
+    end
+    function pickup.add(r,d,gross)
+        assert(pickup.move(r,d,gross),"pickup capacity changed")
+    end
+    function pickup.receipt(r,gross)
+        local net=pickup.net(r,gross)
+        return dollars(net).." to "..r.label.."  |  "..gname(r.gang).." fee "..dollars(gross-net)
+    end
+    function pickup.arrive(r,me)
+        local spot=roadSpot(me,function() vh.wait(15) end)
+        if not spot or run~=r then return end
+        local model=vh.find_model("speedo")
+        local person=vh.find_model("g_m_m_"..r.gang.."_00")
+        if not model or not person then return end
+        local van=vh.spawn_vehicle(model,{x=spot.x,y=spot.y,z=spot.z+0.5},spot.heading)
+        if not van then return end
+        if run~=r then remove(van) return end
+        r.van=van
+        native("ENTITY::SET_ENTITY_AS_MISSION_ENTITY",van,true,true)
+        native("VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY",van,false,0,false)
+        native("VEHICLE::SET_VEHICLE_HANDBRAKE",van,true)
+        local ped=vh.spawn_ped(person,{x=spot.x+2,y=spot.y,z=spot.z+0.5},spot.heading)
+        if not ped then return end
+        if run~=r then remove(ped) return end
+        r.courier=ped
+        native("ENTITY::SET_ENTITY_AS_MISSION_ENTITY",ped,true,true)
+        native("PED::SET_PED_RELATIONSHIP_GROUP_HASH",ped,native("PED::GET_PED_RELATIONSHIP_GROUP_HASH",me) or ALLY)
+        native("PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS",ped,true)
+        native("PED::SET_PED_INTO_VEHICLE",ped,van,-1)
+        vh.wait(300)
+        if run~=r or not inVan(ped,van) then return end
+        r.pin=vh.marker_add_for(van,"objective")
+        if not r.pin then return end
+        r.ready=true
+        note(gname(r.gang)..(r.delivery and " delivery" or " pickup").." marked. Go to the back of the van. Fee "..r.fee.."%.")
+    end
+    function pickup.order(k,id,label,fee,delivery,offered)
+        if run or fight or raid or seeking or c.busy() then return note("Finish your current activity first.") end
+        local available=pickup.space(c.get(),id,delivery)
+        if available<=0 then return note(delivery and "No stash cash available." or "No stash space available.") end
+        if fee~=pickup.fee(k) then return note("The fee changed. Request again.") end
+        local me=native("PLAYER::PLAYER_PED_ID")
+        if not me or not c.fit(me) or caught() then return note("Pickup unavailable right now.") end
+        local interior=native("INTERIOR::GET_INTERIOR_FROM_ENTITY",me)
+        if tostring(interior)~="0" and tostring(interior)~="-1" then return note("Go outside near a road to request a van.") end
+        local r={kind="pickup",gang=k,id=id,label=label,fee=fee,till=vh.ticks()+300000,
+            delivery=delivery,limit=delivery and math.min(offered,available) or nil}
+        run=r
+        c.close()
+        vh.after(0,function()
+            if run~=r then return end
+            local ok,why=pcall(pickup.arrive,r,me)
+            if not ok then vh.log("Pickup: "..tostring(why)) end
+            if run==r and not r.ready then stopRun() note("No pickup available. Try another road. No fee charged.") end
+        end)
+    end
+    function G.pickupRows(k,delivery)
+        local fee=pickup.fee(k)
+        local out={}
+        local function add(id,label,room)
+            if delivery then
+                if room>0 then
+                    out[#out+1]={title=label,sub=id and "Collect from this stash" or "Draw evenly from funded stashes",right=dollars(room),
+                        ask={text="Request cash delivery?",detail=fee.."% fee. Pick an amount at the van.",yes="Order",calm=true},
+                        go=function() pickup.order(k,id,label,fee,true,room) end}
+                end
+                return
+            end
+            out[#out+1]={title=label,sub=not id and "Split evenly where space allows" or "Deliver to this stash",right=room>0 and ">" or "Full",
+                ask=room>0 and {text="Send a pickup van?",detail=fee.."% fee on deposits only",yes="Order",calm=true} or nil,
+                go=function() pickup.order(k,id,label,fee) end}
+        end
+        local d=c.get()
+        local total,slots=pickup.space(d,nil,delivery)
+        if #slots==0 then
+            if delivery then
+                return {{title="No stash cash",sub="Deposit cash in a stash first",right="",go=function() note("No stash cash available.") end}},
+                    {title="Delivery source",sub="No fee charged"}
+            end
+            return {{title="No space available",sub="Free space or claim a stash first",right="",go=function() note("No stash space available.") end}},
+                {title="Pickup destination",sub="No fee charged"}
+        end
+        add(nil,"All stashes",total)
+        for i,p in ipairs(d.properties) do
+            local room=pickup.room(p,delivery)
+            if room then add(p.id,c.name(i),room) end
+        end
+        return out,{title=delivery and "Delivery source" or "Pickup destination",sub=gname(k).."  /  "..fee.."% fee  /  5 minutes"}
+    end
+    function pickup.live(r)
+        return run==r and r.ready and vh.ticks()<r.till and alive(r.van) and alive(r.courier) and inVan(r.courier,r.van)
+    end
+    function pickup.rear(r,me,pos)
+        if not pos or not pickup.live(r) or driving(me) or native("ENTITY::GET_ENTITY_SPEED",r.van)>1 then return false end
+        local back=native("ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS",r.van,{x=0,y=-3.2,z=0})
+        return back and metres(pos,back)<2.0 and math.abs(pos.z-back.z)<2
+    end
+    function pickup.collect(r,me)
+        local balance=pickup.space(c.get(),r.id,true)
+        local available=math.min(r.limit,balance)
+        local fit=c.fit(me) and not caught()
+        if not fit or r.quote and (r.quote>available or vh.ticks()>r.quoteUntil) then
+            r.quote,r.input=nil,nil
+        end
+        local msg
+        if not fit then msg="Delivery locked   [Q] Dismiss van"
+        elseif r.quote then
+            local net=pickup.net(r,r.quote)
+            msg="Take "..dollars(r.quote).."   Fee "..dollars(r.quote-net).."   Bag +"..dollars(net).."   [Y] Collect   [Q] Cancel"
+        elseif available==0 then msg="No stash cash left   [Q] Dismiss van"
+        else
+            msg="Amount $"..(r.input or "").."_   [E] "..(r.input and "Review" or "All "..dollars(available)).."   [R] Erase   [Q] Cancel"
+        end
+        vh.draw.rect(0.19,0.86,0.62,0.05,0x3A1030DC)
+        vh.draw.text(msg,0.5,0.872,0.022,0xFFFFFFFF,1)
+        if vh.key_pressed("Q") then
+            if r.quote or r.input then r.quote,r.input=nil,nil else stopRun() note("Delivery cancelled. No fee charged.") end
+        elseif fit and r.quote then
+            if vh.key_pressed("Y") then
+                local gross,d=r.quote,c.copy()
+                r.quote,r.input=nil,nil
+                if not pickup.move(r,d,gross) then note("Stash balance changed. Nothing taken.")
+                elseif c.commit(d) then
+                    local net=pickup.net(r,gross)
+                    stopRun()
+                    note(dollars(net).." added to your bag. "..gname(r.gang).." kept "..dollars(gross-net)..".")
+                end
+            end
+        elseif fit and available>0 then
+            for n=0,9 do
+                if vh.key_pressed(tostring(n)) and #(r.input or "")<10 then r.input=(r.input or "")..n end
+            end
+            if vh.key_pressed("R") and r.input then r.input=#r.input>1 and r.input:sub(1,-2) or nil end
+            if vh.key_pressed("E") then
+                local amount=tonumber(r.input) or available
+                if amount>0 and amount<=available then r.quote=amount r.quoteUntil=vh.ticks()+15000
+                else note("Enter an amount from $1 to "..dollars(available)..".") end
+            end
+        end
+        return true
+    end
+    function pickup.frame(r,me,pos)
+        if not pickup.rear(r,me,pos) then r.quote,r.input=nil,nil return false end
+        if r.delivery then return pickup.collect(r,me) end
+        local amount=math.min(c.get().carry or 0,pickup.limit(r))
+        if amount~=r.quote or r.quote and vh.ticks()>r.quoteUntil then r.quote=nil end
+        local fit=c.fit(me) and not caught()
+        if not fit then r.quote=nil end
+        local msg=r.quote and pickup.receipt(r,amount).."   [Y] Send   [Q] Cancel"
+            or "[E] Cash "..dollars(amount).."   [L] Backpack loot   [Q] Dismiss van"
+        if not fit then msg="Pickup locked   [Q] Dismiss van" end
+        vh.draw.rect(0.19,0.86,0.62,0.05,0x3A1030DC)
+        vh.draw.text(msg,0.5,0.872,0.022,0xFFFFFFFF,1)
+        if vh.key_pressed("Q") then
+            if r.quote then r.quote=nil else stopRun() note("Pickup finished.") end
+        elseif not fit then return true
+        elseif r.quote then
+            if vh.key_pressed("Y") then
+                r.quote=nil
+                local d=c.copy()
+                pickup.add(r,d,amount)
+                d.carry=d.carry-amount
+                if c.commit(d) then note("Sent. "..pickup.receipt(r,amount)) end
+            end
+        elseif vh.key_pressed("E") then
+            if amount>0 then r.quote=amount r.quoteUntil=vh.ticks()+15000 else note("No carried cash or no room left.") end
+        elseif vh.key_pressed("L") then
+            local room=pickup.limit(r)
+            if room==0 then note("No room left.") return true end
+            c.loot({name=r.label,room=room,add=function(d,n) pickup.add(r,d,n) end,
+                receipt=function(n) return pickup.receipt(r,n) end,
+                valid=function() return pickup.rear(r,me,native("ENTITY::GET_ENTITY_COORDS",me,false)) and c.fit(me) and not caught() end},pos)
+        end
+        return true
+    end
     local function runTick(pos)
         local r=run
+        if r and r.kind=="pickup" then
+            if vh.ticks()>=r.till or caught() or r.ready and not pickup.live(r) then
+                stopRun() note(r.delivery and "Delivery ended." or "Pickup ended.")
+            end
+            return
+        end
         if r and r.kind=="getaway" then return getawayTick(r,pos) end
         if r and r.foe then
             if not hauling(r) then return jobTick(r,pos) end
@@ -1596,6 +1876,7 @@ return function(c)
         local pos=me and native("ENTITY::GET_ENTITY_COORDS",me,false)
         if not pos then return false end
         local text,act
+        if r.kind=="pickup" then return pickup.frame(r,me,pos) end
         local haul=hauling(r)
         if haul and fight then return false end
         if r.kind=="getaway" then return false end
@@ -1670,7 +1951,7 @@ return function(c)
 
     -- Ambush and payback -------------------------------------------------------
     -- began(true or false) tells whether it starts
-    local seeking=false
+    -- Road searches share the flag declared with the current job.
     function ambush(gang,count,kind,done,began,job)
         local pos=G.pos
         local me=native("PLAYER::PLAYER_PED_ID")
@@ -1791,7 +2072,7 @@ return function(c)
         local outside=inside=="0" or inside=="-1"
         local wanted=native("PLAYER::GET_PLAYER_WANTED_LEVEL",me)
         local carry=c.get().carry or 0
-        if on.ambush and not (run and (hauling(run) or run.kind=="getaway")) and carry>=2000 and outside and wanted==0 and not fight and not raid
+        if on.ambush and not (run and (hauling(run) or run.kind=="getaway" or run.kind=="pickup")) and carry>=2000 and outside and wanted==0 and not fight and not raid
             and vh.ticks()-lastAmbush>900000 then
             local gang,a=hostile()
             if gang and random()<math.min(0.25,carry/120000)*a*(0.5+heatNow()/100) and canInterrupt() then
@@ -1806,6 +2087,7 @@ return function(c)
     end
     local function clock(t) local s=math.max(0,t-vh.ticks())//1000 return ("%d:%02d"):format(s//60,s%60) end
     function G.line()
+        if run and run.kind=="pickup" then return run.ready and (run.delivery and "Collect from " or "Rear of van  /  ")..run.label.."  /  "..run.fee.."%  /  "..clock(run.till) or "Finding a van..." end
         if run and run.chase and fight==run.chase then return "Lose them   "..("%.1f km to go"):format(flat(run.to,G.pos or run.to)/1000) end
         local bag=run and run.loot and "Loot "..dollars(run.loot).."   " or ""
         if fight and fight.ready then if fight.boss and fight.bossDown then return (fight.left or 0).." guards left" end if fight.boss then return "The boss and "..math.max(0,(fight.left or #fight.foes)-1).." guards left" end return bag..(run and fight.run==run and run.wave and plans[run.kind] and #plans[run.kind].waves>1 and "Wave "..run.wave.." of "..#plans[run.kind].waves.."   " or "")..(fight.left or #fight.foes).." "..gname(fight.gang).." left" end
@@ -1862,11 +2144,36 @@ return function(c)
             if how=="only" then c.buckOnly(d,cost,text) elseif how=="clean" then c.buck(d,cost,text) else c.pay(d,cost,text) end
         end}
     end
+    -- Roll only on acceptance, never while the phone is drawing rows.
+    local pools={{"job","debt","drugs"},{"defend","steal","getaway"},{"hit","war","rob"}}
+    local lastJob={}
+    local function assign(k)
+        if run or raid or fight or c.busy() then return note("Finish your current activity first.") end
+        local n=rep(k)
+        local weights=n>=60 and {1,3,6} or n>=40 and {2,4,4} or n>=0 and {5,4,1} or {8,2,0}
+        local options={}
+        for tier,list in ipairs(pools) do
+            for _,kind in ipairs(list) do
+                if kind~=lastJob[k] then
+                    for i=1,weights[tier] do options[#options+1]=kind end
+                end
+            end
+        end
+        local kind=options[random(1,#options)]
+        c.close()
+        startJob(kind,k,G.pos or {x=0,y=0})
+        if run then lastJob[k]=kind end
+    end
     function G.rows(k)
         local out={}
         if k then
             local g=byKey[k]
             out[1]=payRow("Pay them off","+10 reputation",1000,function(d) setRep(d,k,10) if g[3] then setRep(d,g[3],-3) end end,g[2]..": +10 reputation")
+            out[#out+1]={title="Request pickup",sub="Van for cash and backpack loot",right=pickup.fee(k).."%",page="pickup"}
+            out[#out+1]={title="Request delivery",sub="Bring stash cash to your bag",right=pickup.fee(k).."%",page="delivery"}
+            if not on.manual then
+                out[#out+1]={title="Request a job",sub="They pick based on your reputation",right=">",go=function() assign(k) end}
+            else
             for _,j in ipairs({{"job","Deliver a van","Pick it up and drive it over"},{"getaway","Drive the getaway","Pick up 3 robbers, lose the police"},{"drugs","Run drugs","3 buyers, against the clock"},
                 {"debt","Collect a debt","Find them, talk, get the money"},
                 {"defend","Guard their stash","Hold off 3 waves with their people"},{"steal","Steal a rival's van","Beat the guards, then drive it home"},
@@ -1874,12 +2181,13 @@ return function(c)
                 {"war","Fight their war","A big fight on their side"}}) do
                 out[#out+1]={title=j[2],sub=j[3],right=(j[1]=="rob" and "max " or "")..dollars(jobPay(k,j[1])),go=function() c.close() startJob(j[1],k,G.pos or {x=0,y=0}) end}
             end
+            end
             return out,{title=g[2],sub=standing(rep(k)).." "..rep(k)..(g[3] and "   Rival: "..gname(g[3]) or "")}
         end
         for _,g in ipairs(gangs) do
             out[#out+1]={title=g[2],sub=g[3] and "Rival: "..gname(g[3]) or "No rival",right=standing(rep(g[1])).." "..rep(g[1]),gang=g[1]}
         end
-        if run then out[#out+1]={title="Cancel the job",sub="You can start another one",red=true,go=function() stopRun() note("Job cancelled.") end} end
+        if run then out[#out+1]={title=run.kind=="pickup" and "Dismiss van" or "Cancel the job",sub="You can start another one",red=true,go=function() stopRun() note("Job cancelled.") end} end
         -- A lawyer makes the police lose interest. Only clean money pays a lawyer.
         local heat=heatNow()
         if heat>0 then

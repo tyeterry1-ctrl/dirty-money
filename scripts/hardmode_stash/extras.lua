@@ -69,6 +69,16 @@ return function(c)
         vh.after(15000,function() if stage and stage.id==id and not stage.quote then stage=nil note("The bag could not be read in time.") end end)
         if not vh.emit("hardmode:loot:quote",{id=id,price=p.price,credit=stage.credit}) then stage=nil note("Bag Pay is not running.") end
     end
+    local function bundleValid(stacks,total)
+        if not whole(total) or total>100000000 then return false end
+        local missing,minimum=0,0
+        for _,s in ipairs(stacks) do
+            if not whole(s.each) or not whole(s.qty) or s.qty<1 or s.qty>200 or s.each>total then return false end
+            if s.each==0 then missing=missing+s.qty end
+            minimum=minimum+s.qty*math.max(1,s.each)
+        end
+        return missing>0 and minimum<=total
+    end
     local function checked(q)
         if type(q)~="table" or not whole(q.loot) or not whole(q.creditAfter) or type(q.take)~="table" or type(q.stacks)~="table"
             or type(q.guid)~="table" or #q.guid~=4 then return false end
@@ -79,9 +89,16 @@ return function(c)
         end
         local seen={}
         for _,t in ipairs(q.take) do
-            if not whole(t.id) or not whole(t.qty) or t.qty<1 or not whole(t.each) or t.each<1 or seen[t.id] or not have[t.id] or t.qty>have[t.id] then return false end
+            if not whole(t.id) or not whole(t.qty) or t.qty<1 or not whole(t.each) or (t.each<1 and q.bundle~=true) or seen[t.id] or not have[t.id] or t.qty>have[t.id] then return false end
             seen[t.id]=t
             sum,units=sum+t.qty*t.each,units+t.qty
+        end
+        if q.bundle==true then
+            for _,s in ipairs(q.stacks) do
+                local t=seen[s.id]
+                if not t or t.qty~=s.qty or t.each~=s.each then return false end
+            end
+            return bundleValid(q.stacks,q.loot),units,seen
         end
         return sum==q.loot,units,seen
     end
@@ -111,7 +128,7 @@ return function(c)
             before[#before+1]={id=x.id,qty=x.qty,take=t and t.qty or 0,each=t and t.each or 0}
             for _,v in ipairs({x.id,x.qty,t and t.qty or 0}) do request[#request+1]=v end
         end
-        if not begin(d,"lootTransfer",{id=s.id,stacks=before}) then return end
+        if not begin(d,"lootTransfer",{id=s.id,stacks=before,bundleTotal=q.bundle and q.loot or nil}) then return end
         c.flight({id=s.id,kind="loot",nextData=d,before=before,message="Bought "..s.buy.name.." with "..dollars(q.loot).." of loot | Credit "..dollars(q.creditAfter)})
         later(s.id,20000+s.units*5000)
         local okay,sent=pcall(vh.emit,"hardmode:bag:request",request)
@@ -139,6 +156,14 @@ return function(c)
         end
         if not v.ok then haul=nil return note("Can't read the backpack: "..tostring(v.why)) end
         if not good then haul=nil return note("The backpack could not be read clearly. Nothing was taken.") end
+        if v.bundle then
+            if not bundleValid(list,v.bundle) then haul=nil return note("Check the whole bag value in Bag Pay.") end
+            local take,units={},0
+            for _,s in ipairs(list) do take[s.id]=s.qty units=units+s.qty end
+            if units>200 or v.bundle>h.to.room then haul=nil return note("The whole bag must fit. Check stash space and the 200 item limit.") end
+            h.stacks,h.guid,h.take,h.units,h.value,h.odd,h.left,h.bundle=list,v.guid,take,units,v.bundle,0,0,true
+            return
+        end
         local sorted={table.unpack(list)}
         table.sort(sorted,function(a,b) if a.each~=b.each then return a.each>b.each end return a.id<b.id end)
         local take,units,value,odd,left={},0,0,0,0
@@ -171,6 +196,7 @@ return function(c)
         if v.all and not c.flight() then E.stash(l.to,l.pos) end
     end)
     local function putAway(h)
+        if h.to.valid and not h.to.valid() then return note("Pickup unavailable. Nothing was taken.") end
         local d=c.copy()
         if not pcall(h.to.add,d,h.value) or not pcall(c.valid,clone(d)) then return note("That stash can't take it now. Nothing was taken.") end
         local before,request={},{h.id,h.guid[1],h.guid[2],h.guid[3],h.guid[4],#h.stacks}
@@ -179,8 +205,9 @@ return function(c)
             before[#before+1]={id=s.id,qty=s.qty,take=n,each=s.each}
             for _,v in ipairs({s.id,s.qty,n}) do request[#request+1]=v end
         end
-        if not begin(d,"lootTransfer",{id=h.id,stacks=before}) then return end
-        c.flight({id=h.id,kind="loot",nextData=d,before=before,add=h.to.add,message="Stashed "..dollars(h.value).." of loot in "..h.to.name})
+        if not begin(d,"lootTransfer",{id=h.id,stacks=before,bundleTotal=h.bundle and h.value or nil}) then return end
+        c.flight({id=h.id,kind="loot",nextData=d,before=before,add=h.to.add,receipt=h.to.receipt,
+            message=h.to.receipt and h.to.receipt(h.value) or "Stashed "..dollars(h.value).." of loot in "..h.to.name})
         later(h.id,20000+h.units*5000)
         local okay,sent=pcall(vh.emit,"hardmode:bag:request",request)
         if not okay then return uncertain() end
@@ -188,14 +215,16 @@ return function(c)
     end
     local function partial(list,left)
         -- left(s): how many of stack s remain. nil when the bag makes no sense for this payment.
-        local value,all,none=0,true,true
+        local value,all,none,unpriced=0,true,true,false
         for _,s in ipairs(list) do
             local gone=s.qty-left(s)
             if gone<0 or gone>s.take then return nil end
             if gone~=s.take then all=false end
             if gone~=0 then none=false end
+            if gone>0 and s.each==0 then unpriced=true end
             value=value+gone*s.each
         end
+        if not all and unpriced then return "unpriced",value end
         return all and "new" or none and "old" or "part",value
     end
     local function keepAsCredit(value)
@@ -217,8 +246,13 @@ return function(c)
             if settle(f.nextData) then c.success(f.message) end
         elseif v[2]==3 and verdict=="part" and f.add then
             local d=strip(c.copy())
-            if not pcall(f.add,d,value) then d=keepAsCredit(value) end
-            if settle(d) then note("Stopped partway. "..dollars(value).." of loot was stashed, the rest is still in your backpack.") end
+            local added=pcall(f.add,d,value)
+            if not added then d=keepAsCredit(value) end
+            if settle(d) then
+                if not added then note("Stopped partway. "..dollars(value).." saved as loot credit.")
+                elseif f.receipt then note("Partial pickup. "..f.receipt(value))
+                else note("Stopped partway. "..dollars(value).." of loot was stashed, the rest is still in your backpack.") end
+            end
         elseif v[2]==3 and verdict=="part" then
             if settle(keepAsCredit(value)) then note("Payment stopped partway. "..dollars(value).." is now loot credit. Nothing was bought.") end
         else uncertain() end
@@ -474,6 +508,7 @@ return function(c)
         end
         if haul then
             local h=haul
+            if h.to.valid and not h.to.valid() then haul=nil note("Pickup unavailable. Nothing was taken.") return true end
             if key("Q") or (pos.x-h.x)^2+(pos.y-h.y)^2+(pos.z-h.z)^2>9 or c.native("PED::IS_PED_IN_ANY_VEHICLE",ped,false,false,false) then haul=nil return true end
             if not h.take then box("STASH YOUR LOOT   |   "..h.to.name,"Reading your backpack...   [Q] Cancel") return true end
             if h.units==0 then
@@ -482,8 +517,8 @@ return function(c)
                 return true
             end
             if h.odd>0 and key("T") then teach(h) return true end
-            box("STASH YOUR LOOT   |   "..h.units.." items become "..dollars(h.value)..(h.left>0 and "   |   "..h.left.." won't fit" or "")..(h.odd>0 and "   |   "..h.odd.." have no price, [T] set it" or ""),
-                "The items are gone for good. Turn them into stash cash?   [Y] Yes   [Q] Cancel")
+            box((h.to.receipt and h.to.receipt(h.value) or "STASH YOUR LOOT   |   "..h.units.." items become "..dollars(h.value))..(h.left>0 and "   |   "..h.left.." won't fit" or "")..(h.odd>0 and "   |   "..h.odd.." have no price, [T] set it" or ""),
+                h.bundle and "Deposit the WHOLE BAG permanently?   [Y] Yes   [Q] Cancel" or "The items are gone for good. Turn them into stash cash?   [Y] Yes   [Q] Cancel")
             if key("Y") then haul=nil putAway(h) end
             return true
         end
@@ -493,7 +528,7 @@ return function(c)
         local q=stage.quote
         local title=stage.buy.name.."   |   "..dollars(stage.buy.price)
         if not q then box(title,"Reading the bag...   [Q] Cancel") return true end
-        local text=(q.loot>0 and "Take "..stage.units.." items worth "..dollars(q.loot) or "Use loot credit only")
+        local text=(q.bundle and "WHOLE BAG "..dollars(q.loot) or q.loot>0 and "Take "..stage.units.." items worth "..dollars(q.loot) or "Use loot credit only")
             .."   Credit "..dollars(stage.credit).." > "..dollars(q.creditAfter).."   [Y] Pay   [Q] Cancel"
         box(title,text)
         if key("Y") then local s=stage stage=nil pay(s) end
@@ -572,6 +607,20 @@ return function(c)
         for _,s in ipairs(journal.lootTransfer.stacks) do known[s.id]=true end
         for id in pairs(have) do if not known[id] then return decide(nil) end end
         local ok,verdict,value=pcall(partial,journal.lootTransfer.stacks,function(s) return have[s.id] or 0 end)
+        if ok and verdict=="unpriced" then
+            local total=journal.lootTransfer.bundleTotal
+            local rest=0
+            for _,s in ipairs(v.stacks) do
+                if not whole(s.each) or s.each==0 then
+                    if not bundleValid(v.stacks,v.bundle) then return note("Enter the remaining bag value in Bag Pay, then check again.") end
+                    rest=v.bundle
+                    break
+                end
+                rest=rest+s.qty*s.each
+            end
+            if not whole(total) or rest<=0 or total-rest<=value then return decide(nil) end
+            verdict,value="part",total-rest
+        end
         decide(ok and verdict or nil,value)
     end)
     local function twice(page,label,fn)

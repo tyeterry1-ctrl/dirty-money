@@ -11,6 +11,20 @@ Everything runs from **Sunset Holdings**, an app on your in-game phone.
 **[Download the latest version](../../releases/latest)** (the zip under Assets). Needs GTA VI 1.0.2.1 on VODKA,
 offline story mode only.
 
+## Gang pickups and deliveries
+
+Open **Sunset Holdings → Gangs**, pick a gang and request a van. Meet it within five minutes and stand behind it on foot. Choose one stash or all eligible stashes. The gang takes 10%, or 5% at Friendly reputation (40+).
+
+- **Pickup** — Press **E** for carried cash or **L** for backpack loot. Confirm each separately with **Y**. You can send both on the same visit. Press **Q** to cancel a preview or dismiss the van.
+- **Delivery** — Type the amount to withdraw or leave it blank for all available stash cash. **R** erases, **E** previews the fee and **Y** collects the remainder as carried cash.
+- Drivers now pull away when the handoff ends.
+
+## Jobs and backpack loot
+
+- Request a job and the gang picks a random mission based on your reputation. For manual selection, open **Settings → Gang jobs → Choose**.
+- Bag Pay 0.2.5 can use a mixed bag even before it knows each item’s price. Enter the HUD total for that exact mix. Confirming spends or deposits the **whole bag**. Purchase change becomes loot credit. Enter a new total if the contents change.
+- Getaway passengers still open the doors normally. The mod now interrupts crew attempts to take the driver’s seat and redirects them to a free passenger seat.
+
 ## What you do
 
 **Own the city, one place at a time.** Businesses and homes across Vice City are for sale. Businesses earn money

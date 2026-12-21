@@ -49,6 +49,10 @@ return function(c)
                     ask={text="Release "..fit(at.name,20).."?",detail="You lose "..dollars(at.balance).." for good",yes="Release",red=true,run=function() c.release(at.i,at.id,at.balance) open("home") end}
                 end}
             return out,h,at
+        elseif screen=="pickup" or screen=="delivery" then
+            local list
+            list,h.head=c.pickup(P.gang,screen=="delivery")
+            add(out,list)
         elseif screen=="gangs" or screen=="gang" then
             local list
             list,h.head=c.gangs(screen=="gang" and P.gang or nil)
@@ -225,7 +229,7 @@ return function(c)
             elseif hit.down then row=row%#list+1
             elseif hit.b then
                 if screen=="home" then close() return true end
-                open(screen=="gang" and "gangs" or screen=="shop" and "shops" or "home")
+                open((screen=="pickup" or screen=="delivery") and "gang" or screen=="gang" and "gangs" or screen=="shop" and "shops" or "home")
             elseif hit.a and list[row] then list[row].go() end
         end
         if not screen then return false end -- a row closed the app

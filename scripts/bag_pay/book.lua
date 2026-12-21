@@ -71,6 +71,12 @@ function B.valid(readings)
     return B.solve(readings)~=nil
 end
 -- Adds a reading. Returns new readings and prices, or nil and a message. The old list is never changed.
+function B.exact(readings,stacks)
+    local k=key(stacks)
+    for _,o in ipairs(readings) do
+        if key(o.stacks)==k then return o.total end
+    end
+end
 function B.observe(readings,stacks,total)
     if math.type(total)~="integer" or total<=0 or total>100000000 then return nil,"Enter the bag value in whole dollars." end
     if next(stacks)==nil then return nil,"The bag is empty." end
