@@ -89,3 +89,4 @@ game plugins the mod needs.
   MIT licence. The ViceHook.dll in the zip has one byte changed so it starts with VODKA; it is not the official file,
   so don't report problems with it to its author.
 - The way the app is drawn on the phone follows an idea from PandaMart. No PandaMart code or files are included.
+- Made by tyeterry1-ctrl with Claude (Anthropic).
