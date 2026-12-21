@@ -54,6 +54,10 @@ help you defend it.
 3. Extract the zip (right-click > Extract All), then double-click **Install.cmd** and answer y.
 4. Start the game, load your story save and open **Sunset Holdings** on your phone.
 
+**Optional: VISE.** With [VISE](https://github.com/letilav0/VISE) installed, Sunset Holdings gets its own icon on the
+phone. Without it, take out the phone and press O. To add it, double-click **Install VISE (optional).cmd** in the zip.
+It downloads the official VISE 0.7.1 release, checks it is the published file, and runs VISE's own installer.
+
 For a real start from zero, go to Settings in the app and choose **Start a new career**. It empties your wallet and
 bank, so make that save first. It doesn't touch weapons or cars: drop and sell those yourself.
 
@@ -70,6 +74,8 @@ To remove it, run **Uninstall.cmd**. Everything it replaced is kept in "Dirty Mo
 | L | Turn backpack loot into stash cash |
 | F4 | ViceMenu > Lua mods > Dirty Money, for tools |
 
+Switch off god mode and never wanted in ViceMenu, or nothing can touch you.
+
 ## If something goes wrong
 
 - **"Stash locked"**: ViceMenu > Lua mods > Dirty Money > Tools > Fix unfinished transfer.
@@ -78,8 +84,14 @@ To remove it, run **Uninstall.cmd**. Everything it replaced is kept in "Dirty Mo
 
 ## Source
 
-The mod's scripts are in [`scripts`](scripts). The zip also contains the ViceHook and ViceMenu loader and small
-game plugins the mod needs.
+Everything in the zip that the mod adds is here:
+
+- [`scripts`](scripts): the game scripts
+- [`phone`](phone): the Sunset Holdings phone app for VISE
+- [`plugins`](plugins): the five game plugins, with how to rebuild them and their checksums
+- [`installer`](installer): Install.cmd, Uninstall.cmd and the optional VISE installer
+
+The zip also has ViceHook and ViceMenu 0.26.0 (see Credits).
 
 ## Credits
 
@@ -87,4 +99,6 @@ game plugins the mod needs.
   MIT licence. The ViceHook.dll in the zip has one byte changed so it starts with VODKA; it is not the official file,
   so don't report problems with it to its author.
 - The way the app is drawn on the phone follows an idea from PandaMart. No PandaMart code or files are included.
-- Made by ME! with Claude (Anthropic).
+- VISE by letilav0 ([github.com/letilav0/VISE](https://github.com/letilav0/VISE)) is not included. The optional installer
+  downloads it from VISE's own release.
+- Made by tyeterry1-ctrl with Claude (Anthropic).
