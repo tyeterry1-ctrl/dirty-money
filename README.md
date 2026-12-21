@@ -70,8 +70,6 @@ To remove it, run **Uninstall.cmd**. Everything it replaced is kept in "Dirty Mo
 | L | Turn backpack loot into stash cash |
 | F4 | ViceMenu > Lua mods > Dirty Money, for tools |
 
-Switch off god mode and never wanted in ViceMenu, or nothing can touch you.
-
 ## If something goes wrong
 
 - **"Stash locked"**: ViceMenu > Lua mods > Dirty Money > Tools > Fix unfinished transfer.
@@ -89,4 +87,4 @@ game plugins the mod needs.
   MIT licence. The ViceHook.dll in the zip has one byte changed so it starts with VODKA; it is not the official file,
   so don't report problems with it to its author.
 - The way the app is drawn on the phone follows an idea from PandaMart. No PandaMart code or files are included.
-- Made by tyeterry1-ctrl with Claude (Anthropic).
+- Made by ME! with Claude (Anthropic).
