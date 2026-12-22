@@ -37,7 +37,7 @@ function Find-Vodka {
 }
 
 Say ''
-Say 'Dirty Money 0.38.4' 'Magenta'
+Say 'Dirty Money 0.42.0' 'Magenta'
 Say 'For GTA VI offline story mode on VODKA.'
 Say ''
 if (-not $Folder) { $Folder = Find-Vodka }

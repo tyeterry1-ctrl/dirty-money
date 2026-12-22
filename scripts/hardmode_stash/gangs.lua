@@ -5,13 +5,18 @@ return function(c)
     local G={}
     local native,note,dollars=vh.native,c.note,c.dollars
     local random,floor=math.random,math.floor
-    local gangs={
-        {"guardia","Guardia","polillanegra"},{"polillanegra","Polilla Negra","guardia"},
-        {"m7mara","M7 Mara","san4san"},{"san4san","San 4 San","m7mara"},
-        {"kingfishers","Kingfishers","koltandassoc"},{"koltandassoc","Kolt & Associates","kingfishers"},
-        {"finalchapter","Final Chapter"}}
+    -- The order decides whose turf a place is on, so new gangs would move everyone's.
+    local gangs={{"guardia","Guardia"},{"polillanegra","Polilla Negra"},{"m7mara","M7 Mara"},{"san4san","San 4 San"},
+        {"kingfishers","Kingfishers"},{"koltandassoc","Kolt & Associates"},{"finalchapter","Final Chapter"}}
+    local sms={} -- messages and job texts: one table, as this function is close to Lua's limit of 200 locals
     local byKey={}
-    for _,g in ipairs(gangs) do byKey[g[1]]=g end
+    for _,g in ipairs(gangs) do
+        local v=require("voices")[g[1]]
+        byKey[g[1]]=g
+        g[3],g.friend,g.about,g.work,g.v=v.rival,v.friend,v.about,v.work,v
+        g.jobs={}
+        for i,k in ipairs(v.jobs) do g.jobs[k]=v.need and v.need[i] or 0 end -- the reputation it takes
+    end
     local function gname(k) return byKey[k] and byKey[k][2] or "A gang" end
     local function clamp(n,a,b) return math.max(a,math.min(b,n)) end
     local function int(n) return math.type(n)=="integer" and n or 0 end
@@ -31,14 +36,44 @@ return function(c)
     local function rep(k) return clamp(int(read("rep",k)),-100,100) end
     -- What a gang pays for a job: the base when neutral, half at worst, half as much again at best. About what robbing pays.
     local base={getaway=9000,job=3500,debt=5000,drugs=6000,defend=8000,steal=8500,hit=9000,war=10000,rob=15000}
-    local function jobPay(k,kind,amount) return (amount or base[kind or "job"])*(200+rep(k))//200//50*50 end
+    local function jobPay(k,kind,amount) return (amount or base[kind or "job"] or sms.spec.list[kind].pay)*(200+rep(k))//200//50*50 end
     local function setRep(d,k,n) local w=world(d) w.rep[k]=clamp(int(w.rep[k])+n,-100,100) end
+    -- Partners hear about it too
+    function sms.setPals(d,k,n) local f=byKey[k] and byKey[k].friend if f and n~=0 then setRep(d,f,n) end end
+    -- Messages: data.world.msgs, oldest first. g: gang, t: text, n: not read yet, me: the player's own answer.
+    function sms.inbox() local w=c.get().world local m=type(w)=="table" and w.msgs return type(m)=="table" and m or {} end
+    function sms.say(d,k,t,me)
+        local w=world(d)
+        if type(w.msgs)~="table" then w.msgs={} end
+        w.msgs[#w.msgs+1]={g=k,t=t,n=not me and c.chat()~=k or nil,me=me}
+        -- An offer still open stays last in its chat, right above the answers to it
+        local o=w.offer
+        if type(o)=="table" and o.g==k and byKey[k] and int(o.till)>os.time() then
+            for i=#w.msgs-1,1,-1 do
+                local m=w.msgs[i]
+                if m.g==k and not m.me and m.t==byKey[k].v.ask[o.kind] then table.remove(w.msgs,i) table.insert(w.msgs,m) break end
+            end
+        end
+        while #w.msgs>40 do table.remove(w.msgs,1) end
+    end
+    function sms.lastText(k)
+        local o=sms.offerNow()
+        for i=#sms.inbox(),1,-1 do
+            local m=sms.inbox()[i]
+            if m.g==k and not (o and o.g==k and m.t==byKey[k].v.ask[o.kind]) then return m.t end
+        end
+    end
+    function sms.offerNow()
+        local w=c.get().world
+        local o=type(w)=="table" and w.offer
+        if type(o)=="table" and byKey[o.g] and byKey[o.g].v.ask[o.kind] and int(o.till)>os.time() then return o end
+    end
     local function up(id,k) local u=read("up",id) return type(u)=="table" and clamp(int(u[k]),0,3) or 0 end
     local function stock(id) local s=read("stock",id) return s==nil and 100 or clamp(int(s),0,100) end
     local function standing(n) return n>=60 and "Allies" or n>=40 and "Friendly" or n>=0 and "Neutral" or n>-40 and "Unfriendly" or "Hostile" end
 
     -- Switches. Fights start off until the test fight has been seen to work.
-    local names={ambush=false,raids=false,police=true,supplies=true,manual=false}
+    local names={ambush=false,raids=false,police=true,supplies=true,manual=false,texts=true}
     local on={}
     for k,v in pairs(names) do on[k]=vh.store.get("gang_"..k,v)==true end
     local function flip(k) on[k]=not on[k] vh.store.set("gang_"..k,on[k]) end
@@ -108,7 +143,46 @@ return function(c)
         if not c.handle(e,ref) then return vh.log("Gang member not removed: "..tostring(e)) end
         native(letGo or "ENTITY::DELETE_ENTITY",ref)
     end
-    local function unpin(x) if x and x.pin then vh.marker_remove(x.pin) x.pin=nil end end
+    local function unpin(x)
+        if not x then return end
+        if x.pin then vh.marker_remove(x.pin) x.pin=nil end
+        if x.edge then vh.marker_remove(x.edge) x.edge=nil end
+    end
+    -- An enemy stays on the minimap however far off: at its edge, by the game's own setting if it has it.
+    -- (A made-up name is tried as well: a game that says yes to that one says yes to anything.)
+    function sms.keep(x)
+        if not x.pin then return end
+        local function add(name) local ok,got=pcall(native,"MAP::BLIP_ADD_MODIFIER",x.pin,vh.joaat(name)) return ok and got==true end
+        if sms.edge==nil then
+            local fake=add("blip_modifier_dirty_money_none")
+            local real=add("blip_modifier_radar_edge_always")
+            sms.edge=real and not fake
+            vh.log(("Enemy markers: edge setting %s, made-up one %s, so %s"):format(tostring(real),tostring(fake),sms.edge and "the game's own" or "our own"))
+        elseif sms.edge then add("blip_modifier_radar_edge_always") end
+    end
+    -- Without that setting: a second marker on the way to anyone too far off for the minimap
+    -- x: whose marker (x.pin, x.edge), e: the person or van it follows
+    function sms.toward(x,e,here,far,colour)
+        local p=x.pin and alive(e) and native("ENTITY::GET_ENTITY_COORDS",e,false)
+        local d=p and math.sqrt((p.x-here.x)^2+(p.y-here.y)^2) or 0
+        if d>far then
+            local at={x=here.x+(p.x-here.x)*far/d,y=here.y+(p.y-here.y)*far/d,z=here.z}
+            if x.edge then vh.marker_move(x.edge,at)
+            else
+                x.edge=vh.marker_add(at,"objective")
+                if x.edge then vh.marker_colour(x.edge,colour) end
+            end
+        elseif x.edge then vh.marker_remove(x.edge) x.edge=nil end
+    end
+    function sms.edges(f)
+        if f and sms.edge~=false then return end
+        local me=native("PLAYER::PLAYER_PED_ID")
+        local here=me and native("ENTITY::GET_ENTITY_COORDS",me,false)
+        if not here then return end
+        local far=native("PED::IS_PED_IN_ANY_VEHICLE",me,false,false,false)==true and 80 or 45
+        if not f then return sms.spec.pins(function(x,e,colour) sms.toward(x,e,here,far,colour) end) end
+        for _,x in ipairs(f.foes) do sms.toward(x,x.ped,here,far,f.boss==x and "yellow" or "red") end
+    end
     local function inVan(me,van) return native("PED::IS_PED_IN_VEHICLE",me,van,false,false,false)==true end
     -- keep: let them wander off instead of deleting them. stay: friends are still needed for the next wave.
     local function finish(f,keep,stay)
@@ -191,6 +265,7 @@ return function(c)
             elseif not seated then attack(ped,me) end
             x.pin=vh.marker_add_for(ped,friend and "friendly" or "objective")
             if x.pin then vh.marker_colour(x.pin,friend and "green" or "red") end
+            if not friend then sms.keep(x) end
         end)
         if not ok then vh.log("Gang member set up partly: "..tostring(why)) end
         return x
@@ -214,7 +289,7 @@ return function(c)
         local off=roadAt-tonumber(tostring(road):match("(%x+)%s*$"),16)-8
         local look=native("ENTITY::GET_ENTITY_FORWARD_VECTOR",me) or {x=1,y=0}
         local back,best=math.atan(-look.y,-look.x),nil
-        for _,away in ipairs(far and {60,85,110,45,140} or {75,100,55}) do
+        for _,away in ipairs(far==1 and {45,60,80} or far and {60,45,85,110,140} or {75,100,55}) do
             for _,turn in ipairs({0,0.6,-0.6,1.2,-1.2,2,-2,3.1}) do
                 if pause then pause() end
                 local want={x=pos.x+math.cos(back+turn)*away,y=pos.y+math.sin(back+turn)*away,z=pos.z}
@@ -245,7 +320,7 @@ return function(c)
         local off=roadAt-tonumber(tostring(road):match("(%x+)%s*$"),16)-8
         if native("PATHFIND::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING",p,roadAt,roadAt+32,1,3.0,false)~=true then return nil end
         local s=road:vector(off)
-        if s and math.abs(s.z-p.z)<10 and metres(s,p)<60 then return s end
+        if s and math.abs(s.z-p.z)<10 and metres(s,p)<60 then return s,road:f32(off+32) or 0 end
     end
     local function driver(car) local x=car.crew[1] return x and alive(x.ped) and inVan(x.ped,car.van) and x.ped or nil end
     -- Way 1 is the game's own chase, way 2 drives to where the player is now. When one gets nowhere the other is tried.
@@ -254,12 +329,13 @@ return function(c)
         if not who then return end
         local chase=driving(me)
         car.chase,car.ordered=chase,vh.ticks()
-        if chase and car.way~=2 then native("TASK::TASK_VEHICLE_CHASE",who,me,0)
+        local prey=car.prey and alive(car.prey) and car.prey or me
+        if chase and car.way~=2 then native("TASK::TASK_VEHICLE_CHASE",who,prey,0)
         else
             local p=native("ENTITY::GET_ENTITY_COORDS",me,false)
             -- A job: to the road next to the player, where they get out
             if car.job and not chase and p then car.dest=car.dest or nodeNear(p) or p p=car.dest end
-            native("TASK::TASK_VEHICLE_DRIVE_TO_COORD",who,car.van,p,chase and 45.0 or 20.0,0,car.key,786468,chase and 5.0 or 8.0,-1.0)
+            native("TASK::TASK_VEHICLE_DRIVE_TO_COORD",who,car.van,p,chase and 45.0 or 27.0,0,car.key,786468,chase and 5.0 or 8.0,-1.0)
         end
     end
     local function shootFrom(car,me)
@@ -267,7 +343,7 @@ return function(c)
             local x=car.crew[i]
             if x.riding and alive(x.ped) and vh.ticks()-(x.shootAt or -1e9)>8000 then
                 x.shootAt=vh.ticks()
-                native("TASK::TASK_DRIVE_BY",x.ped,me,nil,{x=0,y=0,z=0},60.0,60,false,0xC6EE6B4C)
+                native("TASK::TASK_DRIVE_BY",x.ped,car.prey and i%2==0 and alive(car.prey) and car.prey or me,nil,{x=0,y=0,z=0},60.0,60,false,0xC6EE6B4C)
             end
         end
     end
@@ -277,7 +353,7 @@ return function(c)
         local key=carKeys[random(1,#carKeys)]
         local van=vh.spawn_vehicle(key,{x=spot.x,y=spot.y,z=spot.z+0.5},spot.heading)
         if not van then return 0 end
-        local car={van=van,key=native("ENTITY::GET_ENTITY_MODEL",van) or 0,crew={},born=vh.ticks(),job=f.home~=nil or friend,friend=friend}
+        local car={van=van,key=native("ENTITY::GET_ENTITY_MODEL",van) or 0,crew={},born=vh.ticks(),job=f.home~=nil or friend,friend=friend,prey=not friend and f.run and f.run.prey or nil}
         f.cars[#f.cars+1]=car
         if f.over then remove(van) return 0 end
         native("ENTITY::SET_ENTITY_AS_MISSION_ENTITY",van,true,true)
@@ -311,6 +387,7 @@ return function(c)
                 if alive(x.ped) then
                     if inVan(x.ped,car.van) then native("TASK::TASK_LEAVE_ANY_VEHICLE",x.ped,0,0) end
                     x.at,x.tries,x.awake,x.seen=vh.ticks()+1200,0,nil,vh.ticks()
+                    if f.home and not car.friend then pcall(native,"PED::SET_PED_COMBAT_MOVEMENT",x.ped,2) end -- they come to you
                 end
             end
         end
@@ -351,8 +428,8 @@ return function(c)
             else x.outside=nil end
         end
         if not driver(car) then return getOut(f,car,me,"no driver") end
-        if f.home and now-car.born>25000 then
-            local s=d>50 and roadSpot(me,nil,true)
+        if f.home and now-car.born>14000 then
+            local s=d>50 and roadSpot(me,nil,1)
             if s then native("ENTITY::SET_ENTITY_COORDS",car.van,s,false,false,false,false,0.0) end
             return getOut(f,car,me,"took too long")
         end
@@ -364,7 +441,7 @@ return function(c)
         if close and now-car.close>=1000 then return getOut(f,car,me,"caught up") end
         if not car.moved and speed>4 then car.moved=true vh.log(("Gang car: driving, way %d"):format(car.way or 1)) end
         car.still=speed<1.5 and (car.still or now) or nil
-        if car.still and now-car.still>5000 then
+        if car.still and now-car.still>(f.home and 4000 or 5000) then
             car.still,car.fails=nil,(car.fails or 0)+1
             if d<50 or car.fails>=4 then return getOut(f,car,me,"stuck") end
             if car.fails==3 then
@@ -415,7 +492,8 @@ return function(c)
             native("WEAPON::SET_CURRENT_PED_WEAPON",x.ped,guns[#guns],true,0,false,false,0)
         end
         vh.log("Boss: health "..tostring(native("ENTITY::GET_ENTITY_HEALTH",x.ped)))
-        if x.pin then vh.marker_colour(x.pin,"yellow") end
+        if x.pin then vh.marker_colour(x.pin,"yellow") sms.keep(x) end
+        if x.edge then vh.marker_colour(x.edge,"yellow") end
     end
     -- o: gang, kind, count, at, away (metres), ally (gang), done(won,friends). won: true, false, or nil when nobody came.
     -- cars: they drive up from a road. Without it they were there already, which is for behind a black screen.
@@ -487,7 +565,7 @@ return function(c)
                         if f.over then unpin(x) remove(x.ped) return end
                         if f.held then x.held=true native("PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS",x.ped,true) end
                         f.foes[#f.foes+1]=x
-                        if o.run and o.run.kind=="hit" then pcall(native,"PED::SET_PED_COMBAT_MOVEMENT",x.ped,2) end -- they come at you
+                        if o.run and (o.run.kind=="hit" or o.run.spec) then pcall(native,"PED::SET_PED_COMBAT_MOVEMENT",x.ped,2) end -- they come at you
                     end
                     vh.wait(f.held and 50 or 150)
                 end
@@ -582,6 +660,7 @@ return function(c)
         end
         for _,x in ipairs(f.foes) do if f.ready and not x.riding and alive(x.ped) then unstick(f,me,x) end end
         for _,car in ipairs(f.cars) do carTick(f,car,me) end
+        sms.edges(f)
         -- A friend who turns on you is stopped and sent back at the enemy
         for _,x in ipairs(f.allies) do
             if vh.ticks()-(x.calmed or 0)>1000 and alive(x.ped) and native("PED::IS_PED_IN_COMBAT",x.ped,me)==true then
@@ -609,7 +688,33 @@ return function(c)
             end
         end
     end
+    -- No police while you fight a gang, and for 8 seconds after, which covers the time between two waves. Stars you
+    -- had before it began stay. A robbery and a getaway have police of their own, and so do jobs that call them.
+    function sms.peaceful()
+        local p=sms.peace
+        local r=p and p.run
+        return p~=nil and p.clean and not (r and (r.kind=="rob" or r.kind=="getaway" or r.cops or r.called))
+    end
+    function sms.noPolice()
+        local now=vh.ticks()
+        if fight and not fight.over then
+            sms.peace=sms.peace or {}
+            sms.peace.till,sms.peace.run=now+8000,fight.run
+        end
+        if not sms.peace then return end
+        if now>sms.peace.till then sms.peace=nil return end
+        local me=native("PLAYER::PLAYER_PED_ID")
+        if not me then return end
+        if (native("PLAYER::GET_PLAYER_WANTED_LEVEL",me) or 0)==0 then sms.peace.clean=true
+        elseif sms.peaceful() then
+            native("PLAYER::CLEAR_PLAYER_WANTED_LEVEL",me)
+            if not sms.peace.told then sms.peace.told=true vh.log("Gang fight: police sent away") end
+        end
+    end
     vh.every(250,function()
+        local good,err=pcall(sms.noPolice)
+        if not good and not sms.peaceError then sms.peaceError=true vh.log("Gang fight, police: "..tostring(err)) end
+        pcall(sms.edges) -- a van to follow, see jobs.lua
         local ok,why=pcall(wake)
         if not ok then vh.log("Gang fight orders: "..tostring(why)) if fight then for _,x in ipairs(fight.foes) do x.awake=true end end end
     end)
@@ -650,7 +755,7 @@ return function(c)
     end
     local function beat(gang)
         local rival=byKey[gang] and byKey[gang][3]
-        change(function(d) c.count(d,"fights") setRep(d,gang,-4) if rival then setRep(d,rival,8) end end,
+        change(function(d) c.count(d,"fights") setRep(d,gang,-4) sms.setPals(d,gang,-2) if rival then setRep(d,rival,8) end end,
             rival and gname(rival).." liked that. +8 reputation" or nil)
     end
     local function heatUp(n) change(function(_,w) w.heat=clamp(w.heat+n,0,100) end) end
@@ -697,7 +802,7 @@ return function(c)
             for k,n in pairs(kills) do
                 local rival=byKey[k][3]
                 vh.log(("Gang kills: %d %s"):format(n,k))
-                change(function(d) setRep(d,k,-2*n) if rival then setRep(d,rival,n) end end,
+                change(function(d) setRep(d,k,-2*n) sms.setPals(d,k,-n) if rival then setRep(d,rival,n) end end,
                     ("%s: -%d reputation for %d %s"):format(gname(k),2*n,n,n==1 and "kill" or "kills"))
             end
             kills={}
@@ -811,6 +916,7 @@ return function(c)
     end
     local function stopRun()
         local r=run
+        if r then vh.log("Job over: "..tostring(r.kind)) end
         unpin(r) run=nil
         if r and r.kind=="pickup" and r.van and exists(r.van) then
             pcall(native,"VEHICLE::SET_VEHICLE_HANDBRAKE",r.van,false)
@@ -890,7 +996,7 @@ return function(c)
     end
     local function nextStop(r)
         if r.kind~="supply" then
-            local to=pickPlace(r.to,900,3500,r.from)
+            local to=pickPlace(r.to,r.near or 900,3500,r.from)
             r.stop={to[3],to[4],0,"Deliver the van to "..to[2]}
         else r.stop={r.home[1],r.home[2],r.home[3],"Drive the supplies back to your business."} end
         r.stage=2
@@ -918,20 +1024,32 @@ return function(c)
         if run==r then nextStop(r) end
     end
     -- Pays for a finished job. won: it was a fight, which counts for the goals too.
-    local function payJob(r,gain,hit,won)
+    -- What a rise in reputation opens
+    function sms.opened(k,was,now)
+        local out={}
+        for _,j in ipairs(byKey[k].v.jobs) do local n=byKey[k].jobs[j] if n>was and n<=now then out[#out+1]=sms.title(j) end end
+        return out
+    end
+    local function payJob(r,gain,hit,won,pals)
         local rival,pay=r.foe or byKey[r.gang][3],jobPay(r.gang,r.kind,r.loot)
         if r.part then pay,gain=pay//2,gain//2 end
         dues[#dues+1]={function(d)
             c.count(d,"jobs")
             if won then c.count(d,"fights") end
+            local was,g=rep(r.gang),byKey[r.gang]
             setRep(d,r.gang,gain)
+            sms.setPals(d,r.gang,pals or gain//4)
             if rival then setRep(d,rival,-hit) end
-        end,pay,gname(r.gang).." paid you "..dollars(pay)..", +"..gain.." reputation"}
+            local now=d.world.rep[r.gang]
+            sms.say(d,r.gang,was<60 and now>=60 and g.v.ally or was<40 and now>=40 and g.v.friendly or g.v.done)
+            for _,t in ipairs(sms.opened(r.gang,was,now)) do sms.say(d,r.gang,"New work for you: "..t..".") end
+            if rival and rival==g[3] and sms.lastText(rival)~=byKey[rival].v.threat then sms.say(d,rival,byKey[rival].v.threat) end
+        end,pay,gname(r.gang).." paid you "..dollars(pay)..", +"..gain.." reputation"..(sms.opened(r.gang,rep(r.gang),rep(r.gang)+gain)[1] and ". New job unlocked!" or "")}
     end
     local function failJob(r,why)
         stopRun()
         if not r.gang then return note(why) end -- your own business, nobody to let down
-        change(function(d) setRep(d,r.gang,-5) end,why.." "..gname(r.gang)..": -5 reputation")
+        change(function(d) setRep(d,r.gang,-5) sms.say(d,r.gang,byKey[r.gang].v.fail) end,why.." "..gname(r.gang)..": -5 reputation")
     end
     -- Stash defence and gang wars: waves of enemies at one spot, with some of the gang beside you.
     local plans={defend={cars=true,waves={4,5,6},allies=2,away=30,gain=14,hit=5},war={cars=true,waves={7,9},allies=4,away=26,gain=15,hit=10},
@@ -1190,7 +1308,7 @@ return function(c)
         if r.drop>=DROPS then stopRun() return payJob(r,12,5) end
         nextDrop(r)
         if on.police and random()<0.35 and freeNow() then
-            note("Someone saw the deal and called the police.")
+            sms.peace=nil note("Someone saw the deal and called the police.")
             native("PLAYER::VI_RAISE_PLAYER_WANTED_LEVEL",native("PLAYER::PLAYER_PED_ID"),1)
         end
     end
@@ -1487,7 +1605,12 @@ return function(c)
         if kind=="job" then return startRun(kind,gang,nil,pos) end
         if run then return note("You're already on a job.") end
         local foe=byKey[gang][3]
-        while not foe do local g=gangs[random(1,#gangs)][1] if g~=gang then foe=g end end
+        if not foe then -- nobody in particular, but never themselves or their partner
+            local list={}
+            for _,g in ipairs(gangs) do if g[1]~=gang and g[1]~=byKey[gang].friend then list[#list+1]=g[1] end end
+            foe=list[random(1,#list)]
+        end
+        if sms.spec.list[kind] then return sms.spec.start(kind,gang,foe) end
         local from=pickPlace(pos,300,2500)
         run={kind=kind,gang=gang,foe=foe,from=from,stage=1}
         if kind=="drugs" and random()<0.5 then run.trap=random(1,DROPS) end
@@ -1565,7 +1688,7 @@ return function(c)
         end,function(yes)
             if not yes then return end
             r.chased=true
-            note(gname(r.foe).." want their van back! Lose them or make it to the drop-off.")
+            note(gname(r.foe)..(r.spec and " want the van!" or " want their van back!").." Lose them or make it to the drop-off.")
         end,r)
     end
     local function jobTick(r,pos)
@@ -1841,6 +1964,7 @@ return function(c)
     end
     local function runTick(pos)
         local r=run
+        if r and not r.logged then r.logged=true vh.log("Job running: "..r.kind..(r.gang and " for "..r.gang or "")) end
         if r and r.kind=="pickup" then
             if vh.ticks()>=r.till or caught() or r.ready and not pickup.live(r) then
                 stopRun() note(r.delivery and "Delivery ended." or "Pickup ended.")
@@ -1848,6 +1972,7 @@ return function(c)
             return
         end
         if r and r.kind=="getaway" then return getawayTick(r,pos) end
+        if r and r.spec then return sms.spec.tick(r,pos) end
         if r and r.foe then
             if not hauling(r) then return jobTick(r,pos) end
             if caught() then return failJob(r,"You got arrested.") end
@@ -1871,6 +1996,7 @@ return function(c)
     function G.frame()
         if fade then drawFade() return true end
         local r=run
+        if r and r.spec then sms.spec.frame(r) end
         if not r or c.busy() or c.phoneOpen() then return false end
         local me=native("PLAYER::PLAYER_PED_ID")
         local pos=me and native("ENTITY::GET_ENTITY_COORDS",me,false)
@@ -1881,7 +2007,10 @@ return function(c)
         if haul and fight then return false end
         if r.kind=="getaway" then return false end
         if talkFrame(r) then return true end
-        if r.foe and not haul then
+        if r.spec then
+            text,act=sms.spec.prompt(r,me,pos)
+            if not text then return false end
+        elseif r.foe and not haul then
             text,act=jobPrompt(r,me,pos)
             if not text then return false end
         elseif r.stage==1 then
@@ -1904,6 +2033,15 @@ return function(c)
         return act~=nil
     end
 
+    sms.spec=require("jobs")({note=note,gname=gname,flat=flat,pickPlace=pickPlace,aim=aim,start=start,prep=prep,stopRun=stopRun,failJob=failJob,payJob=payJob,
+        freeNow=freeNow,caught=caught,inVan=inVan,driving=driving,alive=alive,exists=exists,remove=remove,unpin=unpin,fadeTo=fadeTo,takeVan=takeVan,vanChase=vanChase,
+        run=function() return run end,setRun=function(r) run=r end,fighting=function() return fight~=nil end,fading=function() return fade~=nil end,
+        raiding=function() return raid~=nil end,police=function() return on.police end,
+        -- For moving vans, holding out and the boat
+        roadSpot=roadSpot,nodeNear=nodeNear,spawn=spawn,relations=relations,nextStop=nextStop,places=c.places,base=function(kind) return sms.spec.list[kind].pay end,
+        ambush=function(...) return ambush(...) end,left=function() return fight and fight.ready and fight.left end,
+        reinforce=function(...) if fight then reinforce(fight,...) end end,
+        mine=function(p) for _,o in ipairs(c.get().properties) do if flat({x=o.coords[1],y=o.coords[2]},{x=p[3],y=p[4]})<60 then return true end end return false end})
     -- Raids --------------------------------------------------------------------
     -- Kept across mod reloads, so an update doesn't reset the waits
     local function since(k) local t=vh.kept(k) if math.type(t)~="integer" or t>vh.ticks() then return nil end return t end
@@ -2017,6 +2155,44 @@ return function(c)
     -- Clock --------------------------------------------------------------------
     local second,born=0,since("born")
     if not born then born=vh.ticks() vh.keep("born",born) end
+    -- Job texts: one at a time, at least 15 minutes apart, also when the mod reloads
+    sms.gap,sms.lasts=900000,600
+    sms.asked=since("lastAsk") or born
+    function sms.offerJob()
+        local list={}
+        for _,g in ipairs(gangs) do
+            local n=rep(g[1])
+            for _=1,n>=40 and 3 or n>=0 and 1 or 0 do list[#list+1]=g end
+        end
+        if #list==0 then return end
+        sms.asked=vh.ticks()
+        vh.keep("lastAsk",sms.asked)
+        sms.offer(list[random(1,#list)])
+    end
+    function sms.offer(g)
+        local kind=sms.pickJob(g[1])
+        local t=g.v.ask[kind]
+        change(function(d,w) sms.say(d,g[1],t) w.offer={g=g[1],kind=kind,till=os.time()+sms.lasts} end,c.chat()~=g[1] and g[2]..": "..t or nil)
+    end
+    -- The player asks for work in the chat, and the offer comes back a moment later. False: not now.
+    function sms.request(k)
+        if run or raid or fight or c.busy() then note("Finish your current activity first.") return false end
+        local o=sms.offerNow()
+        if o and o.g==k or sms.waiting==k then return true end
+        if sms.waiting then note("Wait for "..gname(sms.waiting).." to answer first.") return false end
+        local d=c.copy()
+        world(d).offer=nil -- one offer at a time
+        sms.say(d,k,"Got any work for me?",true)
+        if not c.commit(d) then return false end
+        sms.waiting,sms.asked=k,vh.ticks()
+        vh.keep("lastAsk",sms.asked)
+        vh.after(1200,function()
+            if sms.waiting~=k then return end -- another save was loaded
+            sms.waiting=nil
+            if not run then sms.offer(byKey[k]) end
+        end)
+        return true
+    end
     -- Tip-offs: rare, at least 20 minutes apart, also when the mod reloads
     local TIPGAP=1200000
     local lastTip=vh.kept("lastTip")
@@ -2034,7 +2210,7 @@ return function(c)
         for id,g in pairs(type(w.guard)=="table" and w.guard or {}) do
             if rep(g)<40 or not owned(id) then change(function(_,x) x.guard[id]=nil end,gname(g).." stopped protecting one of your places.") end
         end
-        if on.police and wanted==0 and outside and carry>=10000 and heat>=60 and (not lastTip or vh.ticks()-lastTip>=TIPGAP) and random()<0.05 and canInterrupt() then
+        if on.police and not fight and wanted==0 and outside and carry>=10000 and heat>=60 and (not lastTip or vh.ticks()-lastTip>=TIPGAP) and random()<0.05 and canInterrupt() then
             lastTip=vh.ticks()
             vh.keep("lastTip",lastTip)
             note("Someone tipped off the police about your bag.")
@@ -2054,6 +2230,8 @@ return function(c)
                 if gang and random()<anger(gang)*0.05*odds*(1+heat/100)*(1-0.25*up(x[1].id,"security")) and canInterrupt() then callRaid(x[1],x[2],gang) raid.friend=friend end
             end
         end
+        if on.texts and not sms.offerNow() and not run and not fight and not raid and not owed and wanted==0
+            and not sms.waiting and vh.ticks()-sms.asked>=sms.gap and random()<0.2 and canInterrupt() then sms.offerJob() end
     end
     function G.tick()
         local me=native("PLAYER::PLAYER_PED_ID")
@@ -2072,7 +2250,7 @@ return function(c)
         local outside=inside=="0" or inside=="-1"
         local wanted=native("PLAYER::GET_PLAYER_WANTED_LEVEL",me)
         local carry=c.get().carry or 0
-        if on.ambush and not (run and (hauling(run) or run.kind=="getaway" or run.kind=="pickup")) and carry>=2000 and outside and wanted==0 and not fight and not raid
+        if on.ambush and not (run and (hauling(run) or run.kind=="getaway" or run.kind=="pickup" or run.spec)) and carry>=2000 and outside and wanted==0 and not fight and not raid
             and vh.ticks()-lastAmbush>900000 then
             local gang,a=hostile()
             if gang and random()<math.min(0.25,carry/120000)*a*(0.5+heatNow()/100) and canInterrupt() then
@@ -2093,6 +2271,7 @@ return function(c)
         if fight and fight.ready then if fight.boss and fight.bossDown then return (fight.left or 0).." guards left" end if fight.boss then return "The boss and "..math.max(0,(fight.left or #fight.foes)-1).." guards left" end return bag..(run and fight.run==run and run.wave and plans[run.kind] and #plans[run.kind].waves>1 and "Wave "..run.wave.." of "..#plans[run.kind].waves.."   " or "")..(fight.left or #fight.foes).." "..gname(fight.gang).." left" end
         if raid then return "Raid at "..raid.name.."   "..clock(raid.till) end
         if owed then return "Get your bag back   "..clock(owed.till) end
+        if run and run.spec then return sms.spec.line(run,clock) end
         if run and run.kind=="getaway" then
             local r=run
             if r.stage==1 then return r.van and "Get in the getaway car" or "Find the getaway car" end
@@ -2118,9 +2297,10 @@ return function(c)
     end
     -- Clears everyone away, for when the features stop or the mod closes.
     function G.clear() fade=nil if fight then finish(fight) end dropRaid() unpin(owed) clearPre(owed) owed=nil stopRun() gone(true) end
-    function G.forget() queue,dues,kills,marks,lastFoe={},{},{},{},nil G.clear() end -- another save was loaded
+    function G.forget() sms.waiting=nil queue,dues,kills,marks,lastFoe={},{},{},{},nil G.clear() end -- another save was loaded
     vh.on_unload(function() pcall(G.clear) end)
     vh.on("wanted_changed",function(_,v)
+        if sms.peaceful() then return end -- taken away again too
         if run and run.kind=="rob" and run.stage==2 and run.clean and not run.cops then return end -- these stars are taken away again
         if lastTip and vh.ticks()-lastTip<5000 then return end -- a tip-off must not lead to the next one
         if type(v)=="table" and int(v.level)>int(v.was) then heatUp(8*(int(v.level)-int(v.was))) end
@@ -2144,48 +2324,111 @@ return function(c)
             if how=="only" then c.buckOnly(d,cost,text) elseif how=="clean" then c.buck(d,cost,text) else c.pay(d,cost,text) end
         end}
     end
-    -- Roll only on acceptance, never while the phone is drawing rows.
-    local pools={{"job","debt","drugs"},{"defend","steal","getaway"},{"hit","war","rob"}}
     local lastJob={}
-    local function assign(k)
-        if run or raid or fight or c.busy() then return note("Finish your current activity first.") end
+    -- Only what this gang does. The same job twice in a row only when there is nothing else.
+    function sms.pickJob(k,again)
         local n=rep(k)
-        local weights=n>=60 and {1,3,6} or n>=40 and {2,4,4} or n>=0 and {5,4,1} or {8,2,0}
         local options={}
-        for tier,list in ipairs(pools) do
-            for _,kind in ipairs(list) do
-                if kind~=lastJob[k] then
-                    for i=1,weights[tier] do options[#options+1]=kind end
-                end
+        -- What they trust you with, the bigger work more often once it's open
+        for _,kind in ipairs(byKey[k].v.jobs) do
+            local need=byKey[k].jobs[kind]
+            if (need==0 or n>=need) and (again or kind~=lastJob[k]) then
+                for _=1,need>=40 and 4 or need>0 and 3 or n>=40 and 1 or 3 do options[#options+1]=kind end
             end
         end
-        local kind=options[random(1,#options)]
+        if #options==0 then return sms.pickJob(k,true) end
+        return options[random(1,#options)]
+    end
+    local function assign(k,kind)
+        if run or raid or fight or c.busy() then return note("Finish your current activity first.") end
+        kind=kind or sms.pickJob(k)
         c.close()
         startJob(kind,k,G.pos or {x=0,y=0})
         if run then lastJob[k]=kind end
+        return run~=nil
+    end
+    sms.jobs={{"job","Deliver a van","Pick it up and drive it over"},{"getaway","Drive the getaway","Pick up 3 robbers, lose the police"},{"drugs","Run drugs","3 buyers, against the clock"},
+        {"debt","Collect a debt","Find them, talk, get the money"},
+        {"defend","Guard their stash","Hold off 3 waves with their people"},{"steal","Steal a rival's van","Beat the guards, then drive it home"},
+        {"hit","Hit a rival boss","Fight past the guards to the boss"},{"rob","Rob a rival stash","Longer stay, more money, more enemies"},
+        {"war","Fight their war","A big fight on their side"}}
+    function sms.title(kind)
+        local s=sms.spec.list[kind]
+        if s then return s.title,s.sub end
+        for _,j in ipairs(sms.jobs) do if j[1]==kind then return j[2],j[3] end end
+    end
+    function sms.price(k,kind) return (kind=="rob" and "max " or "")..dollars(jobPay(k,kind)) end
+    -- The Messages pages: every gang that wrote, newest first, or the talk with one of them
+    function G.unread() local n=0 for _,m in ipairs(sms.inbox()) do if m.n then n=n+1 end end return n end
+    function G.markRead(k)
+        for _,m in ipairs(sms.inbox()) do
+            if m.g==k and m.n then
+                return change(function(_,w) for _,x in ipairs(type(w.msgs)=="table" and w.msgs or {}) do if x.g==k then x.n=nil end end end)
+            end
+        end
+    end
+    function G.messages(k)
+        local out,list,o={},sms.inbox(),sms.offerNow()
+        if k then
+            local fresh=0
+            for _,m in ipairs(list) do if m.g==k then
+                out[#out+1]={title="",sub="",text=tostring(m.t),me=m.me,go=function() end}
+                if m.n or fresh>0 then fresh=fresh+1 end -- all from the first new one on
+            end end
+            if o and o.g==k then
+                out[#out+1]={title="On my way.",sub=sms.title(o.kind).."  "..sms.price(k,o.kind),reply=true,go=function()
+                    local now=sms.offerNow()
+                    if not now or now.g~=k or now.kind~=o.kind then return note("That job is gone.") end
+                    if not assign(k,o.kind) then return end
+                    change(function(d,w) w.offer=nil sms.say(d,k,"On my way.",true) end)
+                end}
+                out[#out+1]={title="Not this time.",sub="",reply=true,go=function()
+                    lastJob[k]=o.kind -- ask again and they have something else
+                    change(function(d,w) if w.offer then w.offer=nil sms.say(d,k,"Not this time.",true) end end)
+                end}
+            end
+            return out,{title=gname(k),sub=byKey[k].about,tag=byKey[k].v.tag,colour=byKey[k].v.colour,fresh=fresh}
+        end
+        local seen,new={},{}
+        for _,m in ipairs(list) do if m.n then new[m.g]=(new[m.g] or 0)+1 end end
+        for i=#list,1,-1 do
+            local m=list[i]
+            if byKey[m.g] and not seen[m.g] then
+                seen[m.g]=true
+                out[#out+1]={title=gname(m.g),sub=(m.me and "You: " or "")..tostring(m.t),right=o and o.g==m.g and "Job" or new[m.g] and new[m.g].." new" or nil,
+                    tag=byKey[m.g].v.tag,colour=byKey[m.g].v.colour,thread=m.g}
+            end
+        end
+        if #out==0 then out[1]={title="No messages yet",sub="Gangs text you here when they need you",go=function() end} end
+        return out,{title="Messages",sub=on.texts and "Gangs text you with work" or "Job texts are switched off"}
     end
     function G.rows(k)
         local out={}
         if k then
             local g=byKey[k]
-            out[1]=payRow("Pay them off","+10 reputation",1000,function(d) setRep(d,k,10) if g[3] then setRep(d,g[3],-3) end end,g[2]..": +10 reputation")
+            -- Money makes up for trouble, but trust has to be earned
+            if rep(k)<30 then out[1]=payRow("Pay them off","+10 reputation",1000,function(d) setRep(d,k,10) sms.setPals(d,k,3) if g[3] then setRep(d,g[3],-3) end end,g[2]..": +10 reputation") end
             out[#out+1]={title="Request pickup",sub="Van for cash and backpack loot",right=pickup.fee(k).."%",page="pickup"}
             out[#out+1]={title="Request delivery",sub="Bring stash cash to your bag",right=pickup.fee(k).."%",page="delivery"}
             if not on.manual then
-                out[#out+1]={title="Request a job",sub="They pick based on your reputation",right=">",go=function() assign(k) end}
-            else
-            for _,j in ipairs({{"job","Deliver a van","Pick it up and drive it over"},{"getaway","Drive the getaway","Pick up 3 robbers, lose the police"},{"drugs","Run drugs","3 buyers, against the clock"},
-                {"debt","Collect a debt","Find them, talk, get the money"},
-                {"defend","Guard their stash","Hold off 3 waves with their people"},{"steal","Steal a rival's van","Beat the guards, then drive it home"},
-                {"hit","Hit a rival boss","Fight past the guards to the boss"},{"rob","Rob a rival stash","Longer stay, more money, more enemies"},
-                {"war","Fight their war","A big fight on their side"}}) do
-                out[#out+1]={title=j[2],sub=j[3],right=(j[1]=="rob" and "max " or "")..dollars(jobPay(k,j[1])),go=function() c.close() startJob(j[1],k,G.pos or {x=0,y=0}) end}
+                out[#out+1]={title="Request a job",sub=g.work,right=">",thread=k,first=function() return sms.request(k) end}
             end
+            -- Everything they do, locked work too, so there is something to aim for
+            for _,j in ipairs(g.v.jobs) do
+                local title,sub=sms.title(j)
+                local need=g.jobs[j]
+                local open=need==0 or rep(k)>=need
+                out[#out+1]={title=title,sub=open and sub or "Locked. "..(need>=60 and "Allies only" or need>=40 and "Friends only" or "Do more jobs for them"),
+                    right=open and sms.price(k,j) or rep(k).." / "..need,soft=not open,go=function()
+                        if not open then return note(title.." needs "..need.." reputation with "..g[2]..". You have "..rep(k)..".") end
+                        if not on.manual then return note("Request a job, and they may offer this one.") end
+                        c.close() startJob(j,k,G.pos or {x=0,y=0})
+                    end}
             end
-            return out,{title=g[2],sub=standing(rep(k)).." "..rep(k)..(g[3] and "   Rival: "..gname(g[3]) or "")}
+            return out,{title=g[2],sub=standing(rep(k)).." "..rep(k)..(g[3] and "   Rival: "..gname(g[3]) or g.friend and "   Partner: "..gname(g.friend) or "")}
         end
         for _,g in ipairs(gangs) do
-            out[#out+1]={title=g[2],sub=g[3] and "Rival: "..gname(g[3]) or "No rival",right=standing(rep(g[1])).." "..rep(g[1]),gang=g[1]}
+            out[#out+1]={title=g[2],sub=g.about,right=standing(rep(g[1])).." "..rep(g[1]),gang=g[1]}
         end
         if run then out[#out+1]={title=run.kind=="pickup" and "Dismiss van" or "Cancel the job",sub="You can start another one",red=true,go=function() stopRun() note("Job cancelled.") end} end
         -- A lawyer makes the police lose interest. Only clean money pays a lawyer.
@@ -2196,10 +2439,16 @@ return function(c)
                 w.heat=math.max(0,clamp(int(w.heat),0,100)-LAWYER[2])
             end,"Your lawyer made some calls. Heat down "..LAWYER[2]..".","only")
         end
+        return out,{title="Gangs",sub="Heat "..heatNow().." of 100"}
+    end
+    -- The gangs' part of the Settings tab
+    function G.settings()
+        local out={}
         local function switch(t,s,key) out[#out+1]={title=t,sub=s,right=on[key] and "On" or "Off",go=function() flip(key) end} end
         switch("Ambushes","Gangs jump you for your bag","ambush")
         switch("Raids","Gangs rob places while you're away","raids")
         switch("Police tip-offs","A big bag can get you a star","police")
+        switch("Job texts","Gangs message you with work","texts")
         switch("Supplies","Businesses slow down without them","supplies")
         out[#out+1]={title="Test fight",sub="7 armed enemies, right now",right=">",ask={text="Start a test fight?",detail="They really shoot. Save first.",yes="Start"},go=function()
             c.close()
@@ -2211,7 +2460,7 @@ return function(c)
                 if not ok then note("The test fight could not start.") end
             end)
         end}
-        return out,{title="Gangs",sub="Heat "..heatNow().." of 100"}
+        return out
     end
     -- Rows for one place. base: what it earns before upgrades, nil for homes and stashes.
     function G.place(p,base)

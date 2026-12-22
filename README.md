@@ -13,7 +13,7 @@ offline story mode only.
 
 ## Update notices
 
-Sunset Holdings shows a Dirty Money update notice when a newer stable version is available. Select it for the GitHub release address.
+Sunset Holdings shows a Dirty Money update notice when a newer stable version is available. Press Enter on it to open the GitHub page in your browser.
 
 With ViceHook update checks enabled, HardmodeUpdates.asi sends a background HTTPS HEAD request to github.com/tyeterry1-ctrl/dirty-money/releases/latest at startup, at most once per 24 hours. It reads the version from the redirect without following it. No save data is sent. The last successful result is kept locally if the connection fails. No files are downloaded or installed automatically.
 
@@ -29,7 +29,7 @@ Open **Sunset Holdings → Gangs**, pick a gang and request a van. Meet it withi
 
 ## Jobs and backpack loot
 
-- Request a job and the gang picks a random mission based on your reputation. For manual selection, open **Settings → Gang jobs → Choose**.
+- Request a job and the gang picks a random mission based on your reputation. For manual selection, open **Settings → Gangs and jobs → Gang jobs → Choose**.
 - Bag Pay 0.2.5 can use a mixed bag even before it knows each item’s price. Enter the HUD total for that exact mix. Confirming spends or deposits the **whole bag**. Purchase change becomes loot credit. Enter a new total if the contents change.
 - Getaway passengers still open the doors normally. The mod now interrupts crew attempts to take the driver’s seat and redirects them to a free passenger seat.
 
@@ -50,6 +50,9 @@ Crime still needs cash in hand: upgrades, stash garages and bribes are paid with
 **Work for the gangs.** Seven gangs run the city, most of them with a rival. Do jobs for them and they like you more,
 pay you more and help you out. Cross them and they come for you.
 
+Each gang has its own jobs and its own voice. They text you with work in the app's **Messages** tab, and their better
+jobs open up as your reputation with them grows. Everyday work includes:
+
 - **Deliver a van** across town
 - **Drive the getaway**: wait in the car, hear the alarm, pick up the crew and lose the police
 - **Run drugs** to three buyers against the clock, and watch out for a setup
@@ -60,10 +63,19 @@ pay you more and help you out. Cross them and they come for you.
 - **Rob a rival stash**: the longer you stay, the more you take and the more of them come
 - **Fight their war** on their side
 
+And some jobs belong to one gang (or two), such as:
+
+- **Hot cargo**: collect loads from the water by airboat
+- **The big haul**: chase down a rival's moving van, stop it and take it
+- **Club run**: rob a rival, then guard the club's van on the road
+- **Doctor's orders**: carry fragile pills, where every crash cuts your pay
+- **Overseas shipment**: hold a shipment for three minutes until the truck comes
+- **Hidden packages**, **The cartel convoy**, **Black Moth contract**, **Hold the block**, **The stolen tapes** and more
+
 **Watch your heat.** The more you carry and the more trouble you cause, the hotter you get. With high heat and a
 fat bag, someone tips off the police. Hire a lawyer with clean money to cool things down.
 
-**Keep what's yours.** Switch on ambushes and raids for the full risk: gangs jump you for your bag and hit your
+**Keep what's yours.** Switch on ambushes and raids (Settings → Gangs and jobs) for the full risk: gangs jump you for your bag and hit your
 places while you're away. Rivals arrive in cars and chase you down. On a friendly gang's turf, they drive over to
 help you defend it.
 
@@ -80,7 +92,7 @@ help you defend it.
 phone. Without it, take out the phone and press O. To add it, double-click **Install VISE (optional).cmd** in the zip.
 It downloads the official VISE 0.7.1 release, checks it is the published file, and runs VISE's own installer.
 
-For a real start from zero, go to Settings in the app and choose **Start a new career**. It empties your wallet and
+For a real start from zero, go to **Settings → Start over** in the app and choose **Start a new career**. It empties your wallet and
 bank, so make that save first. It doesn't touch weapons or cars: drop and sell those yourself.
 
 To remove it, run **Uninstall.cmd**. Everything it replaced is kept in "Dirty Money backup" next to vodka.exe.

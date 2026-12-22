@@ -986,26 +986,36 @@ end
 local function settingRows()
     local function onOff(v) return v and "On" or "Off" end
     local function flip(name) return function() extras.switch(name,not extras.switch(name)) end end
-    return {
-        {title="Map pins",sub="Which places show on the map",right=mapNames[mapMode] or "Your places",go=function() showProperties(mapNext[mapMode] or "owned") end},
-        {title="Place names on map",sub="Off shows the property type",right=onOff(usePlaces),go=function() changeLabels(not usePlaces) end},
-        {title="Pay with bag loot",sub="Press B when you buy a place",right=onOff(extras.switch("bag")),go=flip("bag")},
-        {title="Collect BuckMe money",sub="Laundered money always stays",right=onOff(extras.switch("sweep")),go=flip("sweep")},
-        {title="Sounds",sub="Plays when you move cash",right=onOff(cfg.soundEnabled),go=function() option("soundEnabled") end},
-        {title="Gang jobs",sub="Random jobs use your reputation",right=gangs and gangs.jobMode() or "Off",go=function() if gangs then gangs.jobMode(true) end end},
-        {title="Lock when badly hurt",sub="No stash use below half health",right=onOff(cfg.combatBlock),go=function() option("combatBlock") end},
-        {title="Reset savings too",sub="Also empties Family Savings",right=onOff(extras.switch("savings")),go=flip("savings")},
-        {title="Laundering time",sub="In game time, for the next batch",right=extras.washTime(),go=function() extras.washTime(true) end},
-        {title="Start a new career",sub="From nothing, with 2 slots",red=true,ask={text="Start a new career?",detail="You confirm once more on screen",yes="Continue"},
+    local rows={
+        {title="Map",sub="Pins and place names",rows={
+            {title="Map pins",sub="Which places show on the map",right=mapNames[mapMode] or "Your places",go=function() showProperties(mapNext[mapMode] or "owned") end},
+            {title="Place names on map",sub="Off shows the property type",right=onOff(usePlaces),go=function() changeLabels(not usePlaces) end}}},
+        {title="Money",sub="Paying, BuckMe and laundering",rows={
+            {title="Pay with bag loot",sub="Press B when you buy a place",right=onOff(extras.switch("bag")),go=flip("bag")},
+            {title="Collect BuckMe money",sub="Laundered money always stays",right=onOff(extras.switch("sweep")),go=flip("sweep")},
+            {title="Laundering time",sub="In game time, for the next batch",right=extras.washTime(),go=function() extras.washTime(true) end}}},
+        {title="Gangs and jobs",sub="Ambushes, raids, texts and supplies",rows={
+            {title="Gang jobs",sub="Random jobs use your reputation",right=gangs and gangs.jobMode() or "Off",go=function() if gangs then gangs.jobMode(true) end end}}},
+        {title="General",sub="Sounds and stash lock",rows={
+            {title="Sounds",sub="Plays when you move cash",right=onOff(cfg.soundEnabled),go=function() option("soundEnabled") end},
+            {title="Lock when badly hurt",sub="No stash use below half health",right=onOff(cfg.combatBlock),go=function() option("combatBlock") end}}},
+        {title="Start over",sub="New career or empty your accounts",red=true,rows={
+            {title="Reset savings too",sub="Also empties Family Savings",right=onOff(extras.switch("savings")),go=flip("savings")},
+            {title="Start a new career",sub="From nothing, with 2 slots",red=true,ask={text="Start a new career?",detail="You confirm once more on screen",yes="Continue"},
             go=function() extras.askReset(true) end},
-        {title="Reset all money",sub="Wallet, BuckMe and stash cash",red=true,ask={text="Reset all your money?",detail="You confirm once more on screen",yes="Continue"},
-            go=function() extras.askReset() end}}
+            {title="Reset all money",sub="Wallet, BuckMe and stash cash",red=true,ask={text="Reset all your money?",detail="You confirm once more on screen",yes="Continue"},
+            go=function() extras.askReset() end}}}}
+    for _,x in ipairs(gangs and gangs.settings() or {}) do table.insert(rows[3].rows,x) end
+    return rows
 end
 local function phoneApp()
     return require("phone")({dollars=dollars,note=note,slot=buySlot,pin=function(i) setPin(i) end,
         settings=settingRows,
         gangs=gangs and gangs.rows,
         pickup=gangs and gangs.pickupRows,
+        messages=gangs and gangs.messages,
+        unread=gangs and gangs.unread,
+        markRead=gangs and gangs.markRead,
         goal=function() return goals and data.career and goals.current() or nil end,
         goals=function() return goals.rows() end,
         upgrades=function(i) local p=data.properties[i]             local out=p and baseRate(p) and extras.washRows(i) or {}
@@ -1256,7 +1266,7 @@ local function onLoad()
     local made,g=pcall(function()
         return require("gangs")({note=note,dollars=dollars,copy=copy,commit=function(d) return commit(d) end,pay=pay,buck=payPlace,
             buckOnly=function(d,cost,text) extras.buckPay(d,cost,text,function() note("BuckMe needs more than "..dollars(cost).." for that.") end) end,earn=earn,places=jobPlaces(),handle=handle,count=function(d,k) if goals then goals.bump(d,k) end end,
-            get=function() return data end,name=propertyName,close=function() if app then app.close() end end,
+            get=function() return data end,name=propertyName,close=function() if app then app.close() end end,chat=function() return app and app.talking() end,
             capacity=capacityOf,loot=extras.stash,
             fit=function(me)
                 local hp=native("ENTITY::GET_ENTITY_HEALTH",me)

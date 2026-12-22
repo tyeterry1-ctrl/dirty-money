@@ -1,7 +1,9 @@
-// Dirty Money update notice. No game data, downloads, redirects or remote code.
+// Dirty Money update notice. No game data, downloads, redirects or remote code. Opens one fixed page when the player asks.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <winhttp.h>
+#include <shellapi.h>
+#include <objbase.h>
 #include <wchar.h>
 #include <stdio.h>
 #include <time.h>
@@ -83,6 +85,24 @@ static DWORD WINAPI worker(void *ref){
     }
     FreeLibraryAndExitThread((HMODULE)ref,0);
 }
+// Enter on the update row. The address is fixed, so an event can't open anything else.
+static DWORD WINAPI browse(void *ref){
+    CoInitializeEx(NULL,COINIT_APARTMENTTHREADED|COINIT_DISABLE_OLE1DDE);
+    ShellExecuteW(NULL,L"open",L"https://github.com/tyeterry1-ctrl/dirty-money/releases/latest",NULL,NULL,SW_SHOWNORMAL);
+    CoUninitialize();
+    FreeLibraryAndExitThread((HMODULE)ref,0);
+}
+static void onOpen(const char *name,const char *json,void *ctx){
+    static ULONGLONG last;
+    ULONGLONG now=GetTickCount64();
+    if(last && now-last<3000) return;
+    last=now;
+    HMODULE ref=NULL;
+    if(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,(LPCWSTR)browse,&ref)){
+        HANDLE h=CreateThread(NULL,0,browse,ref,0,NULL);
+        if(h) CloseHandle(h); else FreeLibrary(ref);
+    }
+}
 static void (*waitMs)(DWORD);
 static void (*unreg)(HMODULE);
 static void run(void){
@@ -102,6 +122,8 @@ BOOL WINAPI DllMain(HMODULE mod,DWORD why,LPVOID reserved){
         unreg=(void*)GetProcAddress(hook,"scriptUnregister");
         if(!reg||!waitMs||!unreg) return FALSE;
         DisableThreadLibraryCalls(mod);
+        int (*sub)(HMODULE,const char*,void(*)(const char*,const char*,void*),void*)=(void*)GetProcAddress(hook,"eventSubscribe");
+        if(sub) sub(mod,"hardmode:updates:open",onOpen,NULL);
         reg(mod,run);
     } else if(why==DLL_PROCESS_DETACH && !reserved && unreg) unreg(mod);
     return TRUE;
