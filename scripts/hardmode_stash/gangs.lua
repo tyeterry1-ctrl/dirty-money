@@ -17,7 +17,11 @@ return function(c)
         g.jobs={}
         for i,k in ipairs(v.jobs) do g.jobs[k]=v.need and v.need[i] or 0 end -- the reputation it takes
     end
-    local function gname(k) return byKey[k] and byKey[k][2] or "A gang" end
+    -- Others who text: no work, no reputation
+    sms.people={buyer={"buyer","Anonymous",about="No caller ID",v={tag="?",colour=0x4A4F57FF,
+        pay={"cars good. %s coming to your buckme in %s","just looked it over, its clean. sending %s, give it %s","ok im happy w it. %s in %s, buckme"}}}}
+    function sms.who(k) return byKey[k] or sms.people[k] end
+    local function gname(k) local w=sms.who(k) return w and w[2] or "A gang" end
     local function clamp(n,a,b) return math.max(a,math.min(b,n)) end
     local function int(n) return math.type(n)=="integer" and n or 0 end
     local function world(d)
@@ -62,6 +66,11 @@ return function(c)
             local m=sms.inbox()[i]
             if m.g==k and not (o and o.g==k and m.t==byKey[k].v.ask[o.kind]) then return m.t end
         end
+    end
+    function sms.one(k,list) -- one of a few ways to say it, not the one they said last
+        local last,out=sms.lastText(k),{}
+        for _,t in ipairs(list) do if t~=last then out[#out+1]=t end end
+        return out[random(1,#out)]
     end
     function sms.offerNow()
         local w=c.get().world
@@ -135,7 +144,12 @@ return function(c)
     end
     local FOE,ALLY=vh.joaat("HM_FOE"),vh.joaat("HM_ALLY")
     local function exists(e) return native("ENTITY::DOES_ENTITY_EXIST",e)==true end
-    local function alive(e) return exists(e) and native("ENTITY::IS_ENTITY_DEAD",e)~=true end
+    -- Down for good counts as dead: the yellow hit marker, on the ground and bleeding out. One who only stumbles gets up
+    -- again and is not "fatally injured". Not for cars, and never for the player
+    function sms.down(e)
+        return native("ENTITY::IS_ENTITY_A_PED",e)==true and native("PED::IS_PED_FATALLY_INJURED",e)==true and e~=native("PLAYER::PLAYER_PED_ID")
+    end
+    local function alive(e) return exists(e) and native("ENTITY::IS_ENTITY_DEAD",e)~=true and not sms.down(e) end
     -- The game's delete call wants the address of the 16-byte handle.
     local function remove(e,letGo)
         if not exists(e) then return end
@@ -1041,15 +1055,15 @@ return function(c)
             sms.setPals(d,r.gang,pals or gain//4)
             if rival then setRep(d,rival,-hit) end
             local now=d.world.rep[r.gang]
-            sms.say(d,r.gang,was<60 and now>=60 and g.v.ally or was<40 and now>=40 and g.v.friendly or g.v.done)
-            for _,t in ipairs(sms.opened(r.gang,was,now)) do sms.say(d,r.gang,"New work for you: "..t..".") end
+            sms.say(d,r.gang,was<60 and now>=60 and g.v.ally or was<40 and now>=40 and g.v.friendly or sms.one(r.gang,g.v.done))
+            if sms.opened(r.gang,was,now)[1] then sms.say(d,r.gang,g.v.new) end
             if rival and rival==g[3] and sms.lastText(rival)~=byKey[rival].v.threat then sms.say(d,rival,byKey[rival].v.threat) end
         end,pay,gname(r.gang).." paid you "..dollars(pay)..", +"..gain.." reputation"..(sms.opened(r.gang,rep(r.gang),rep(r.gang)+gain)[1] and ". New job unlocked!" or "")}
     end
     local function failJob(r,why)
         stopRun()
         if not r.gang then return note(why) end -- your own business, nobody to let down
-        change(function(d) setRep(d,r.gang,-5) sms.say(d,r.gang,byKey[r.gang].v.fail) end,why.." "..gname(r.gang)..": -5 reputation")
+        change(function(d) setRep(d,r.gang,-5) sms.say(d,r.gang,sms.one(r.gang,byKey[r.gang].v.fail)) end,why.." "..gname(r.gang)..": -5 reputation")
     end
     -- Stash defence and gang wars: waves of enemies at one spot, with some of the gang beside you.
     local plans={defend={cars=true,waves={4,5,6},allies=2,away=30,gain=14,hit=5},war={cars=true,waves={7,9},allies=4,away=26,gain=15,hit=10},
@@ -2182,7 +2196,7 @@ return function(c)
         if sms.waiting then note("Wait for "..gname(sms.waiting).." to answer first.") return false end
         local d=c.copy()
         world(d).offer=nil -- one offer at a time
-        sms.say(d,k,"Got any work for me?",true)
+        sms.say(d,k,"yo got any work?",true)
         if not c.commit(d) then return false end
         sms.waiting,sms.asked=k,vh.ticks()
         vh.keep("lastAsk",sms.asked)
@@ -2358,6 +2372,25 @@ return function(c)
         for _,j in ipairs(sms.jobs) do if j[1]==kind then return j[2],j[3] end end
     end
     function sms.price(k,kind) return (kind=="rob" and "max " or "")..dollars(jobPay(k,kind)) end
+    -- The buyer of a heist car says what he pays and when: x.tell is when, on the game's clock (see heist.lua)
+    vh.every(2000,function()
+        if #queue>0 or c.busy() then return end
+        local now
+        for i,x in ipairs(c.get().payouts or {}) do
+            if x.tell then
+                now=now or c.clock()
+                if not now then return end
+                if now>=x.tell and now<x.ready then
+                    local hours=math.ceil((x.ready-now)/3600)
+                    local t=sms.one("buyer",sms.people.buyer.v.pay):format(dollars(x.pay),hours==1 and "an hour" or hours.." hours")
+                    return change(function(d)
+                        local y=d.payouts and d.payouts[i]
+                        if y and y.tell==x.tell then y.tell=nil sms.say(d,"buyer",t) end
+                    end,c.chat()~="buyer" and sms.people.buyer[2]..": "..t or nil)
+                elseif x.tell-now>86400 then return change(function(d) local y=d.payouts and d.payouts[i] if y then y.tell=now end end) end -- the clock was set back
+            end
+        end
+    end)
     -- The Messages pages: every gang that wrote, newest first, or the talk with one of them
     function G.unread() local n=0 for _,m in ipairs(sms.inbox()) do if m.n then n=n+1 end end return n end
     function G.markRead(k)
@@ -2376,27 +2409,29 @@ return function(c)
                 if m.n or fresh>0 then fresh=fresh+1 end -- all from the first new one on
             end end
             if o and o.g==k then
-                out[#out+1]={title="On my way.",sub=sms.title(o.kind).."  "..sms.price(k,o.kind),reply=true,go=function()
+                out[#out+1]={title="omw",sub=sms.title(o.kind).."  "..sms.price(k,o.kind),reply=true,go=function()
                     local now=sms.offerNow()
                     if not now or now.g~=k or now.kind~=o.kind then return note("That job is gone.") end
                     if not assign(k,o.kind) then return end
-                    change(function(d,w) w.offer=nil sms.say(d,k,"On my way.",true) end)
+                    change(function(d,w) w.offer=nil sms.say(d,k,"omw",true) end)
                 end}
-                out[#out+1]={title="Not this time.",sub="",reply=true,go=function()
+                out[#out+1]={title="cant rn",sub="",reply=true,go=function()
                     lastJob[k]=o.kind -- ask again and they have something else
-                    change(function(d,w) if w.offer then w.offer=nil sms.say(d,k,"Not this time.",true) end end)
+                    change(function(d,w) if w.offer then w.offer=nil sms.say(d,k,"cant rn",true) end end)
                 end}
             end
-            return out,{title=gname(k),sub=byKey[k].about,tag=byKey[k].v.tag,colour=byKey[k].v.colour,fresh=fresh}
+            local w=sms.who(k)
+            return out,{title=w[2],sub=w.about,tag=w.v.tag,colour=w.v.colour,fresh=fresh}
         end
         local seen,new={},{}
         for _,m in ipairs(list) do if m.n then new[m.g]=(new[m.g] or 0)+1 end end
         for i=#list,1,-1 do
             local m=list[i]
-            if byKey[m.g] and not seen[m.g] then
+            local w=sms.who(m.g)
+            if w and not seen[m.g] then
                 seen[m.g]=true
                 out[#out+1]={title=gname(m.g),sub=(m.me and "You: " or "")..tostring(m.t),right=o and o.g==m.g and "Job" or new[m.g] and new[m.g].." new" or nil,
-                    tag=byKey[m.g].v.tag,colour=byKey[m.g].v.colour,thread=m.g}
+                    tag=w.v.tag,colour=w.v.colour,thread=m.g}
             end
         end
         if #out==0 then out[1]={title="No messages yet",sub="Gangs text you here when they need you",go=function() end} end

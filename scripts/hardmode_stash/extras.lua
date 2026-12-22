@@ -296,7 +296,7 @@ return function(c)
     local function doReset(m,career)
         local d=c.copy()
         for _,p in ipairs(d.properties) do p.balance,p.wash=0,nil end
-        d.clean=nil
+        d.clean,d.payouts=nil,nil
         d.lootCredit,d.carry,d.held,d.resetCount=0,0,0,d.resetCount+1
         if career then
             local ok=pcall(vh.write_file,"save.before-career.json",vh.json.encode(c.copy()))
@@ -362,6 +362,7 @@ return function(c)
         local ok,t=pcall(c.native,"CLOCK::VI_GET_CLOCK_EPOCH_SECONDS")
         return ok and whole(t) and t>0 and t or nil
     end
+    E.clock=clock
     local washTimes={[24]="1 day",[12]="12 hours",[6]="6 hours"}
     local function washHours() local h=vh.store.get("washHours",24) return washTimes[h] and h or 24 end
     function E.washTime(change)
@@ -411,6 +412,16 @@ return function(c)
         p.wash={amount=n,pay=washPay(n),ready=now+washHours()*3600}
         if c.commit(d) then c.success("Laundering "..dollars(n).." at "..c.name(at)..". "..dollars(p.wash.pay).." goes to BuckMe in "..washTimes[washHours()].." of game time.") end
     end
+    -- Heist money on its way, shown at the villa
+    function E.payoutRows()
+        local out,now={},clock()
+        for _,x in ipairs(c.get().payouts or {}) do
+            local left=now and math.min(DAY,math.max(0,x.ready-now))
+            out[#out+1]={title="Heist money "..dollars(x.pay),sub="Goes to BuckMe, from "..x.name,
+                right=not left and "" or left==0 and "Now" or left<3600 and math.ceil(left/60).." min" or math.ceil(left/3600).." h",go=function() end}
+        end
+        return out
+    end
     local washWait,washTold=0,false
     function E.washTick()
         if vh.ticks()<washWait or not money or c.locked() or c.flight() or E.active() or reading then return end
@@ -428,7 +439,21 @@ return function(c)
                 if now>=p.wash.ready then id=p.id end
             end
         end
-        if not id then return end
+        local heist -- the first heist payout that is due, when no laundering is
+        for k,x in ipairs(c.get().payouts or {}) do
+            if not id and not heist then
+                now=now or clock()
+                if not now then return end
+                if x.ready-now>DAY then -- the clock was set back
+                    local d=c.copy()
+                    d.payouts[k].ready=now+DAY
+                    c.commit(d)
+                    return
+                end
+                if now>=x.ready then heist=k end
+            end
+        end
+        if not id and not heist then return end
         washWait=vh.ticks()+15000
         if c.native("PLAYER::IS_PLAYER_ONLINE") or not c.native("PLAYER::PLAYER_PED_ID") then return end
         readMoney(function(m)
@@ -436,13 +461,22 @@ return function(c)
             local d=c.copy()
             local p,at
             for i,x in ipairs(d.properties) do if x.id==id then p,at=x,i end end
-            if not p or not p.wash then return end
-            local n=p.wash.pay
-            p.wash=nil
+            local n,name
+            if heist then
+                local x=d.payouts and d.payouts[heist]
+                if not x or x.ready>now then return end
+                n,name=x.pay,x.name
+                table.remove(d.payouts,heist)
+                if not d.payouts[1] then d.payouts=nil end
+            else
+                if not p or not p.wash then return end
+                n,name=p.wash.pay,c.name(at)
+                p.wash=nil
+            end
             d.clean=math.min(d.clean or 0,m[2])+n
             local req=nextId()
             if not begin(d,"moneyReset",{id=req,before=m,deposit=n}) then return end
-            c.flight({id=req,kind="launder",nextData=d,amount=n,name=c.name(at)})
+            c.flight({id=req,kind="launder",nextData=d,amount=n,name=name,heist=heist~=nil})
             later(req,60000)
             local ok,sent=pcall(vh.emit,"hardmode:deposit:request",{req,m[1],m[2],m[3],n})
             if not ok then return uncertain() end
@@ -453,7 +487,7 @@ return function(c)
         local f=c.flight()
         if f and f.kind=="launder" and type(v)=="table" and v[1]==f.id then
             if v[2]==1 then
-                if settle(f.nextData) then washTold=false c.success(dollars(f.amount).." laundered at "..f.name.." into BuckMe.") end
+                if settle(f.nextData) then washTold=false c.success(f.heist and dollars(f.amount).." from "..f.name.." is in your BuckMe." or dollars(f.amount).." laundered at "..f.name.." into BuckMe.") end
             elseif v[2]==0 then
                 washWait=vh.ticks()+120000
                 if settle(strip(c.copy())) and not washTold then washTold=true note("BuckMe hasn't taken "..dollars(f.amount).." yet. Retrying.") end

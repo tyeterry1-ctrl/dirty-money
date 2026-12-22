@@ -272,21 +272,40 @@ return function(h)
     local function driver(r) local x=r.crew and r.crew[1] return x and h.alive(x.ped) and h.inVan(x.ped,r.van) and x.ped or nil end
     local function drive(r,speed,style)
         local who=driver(r)
-        if who then native("TASK::TASK_VEHICLE_DRIVE_TO_COORD",who,r.van,r.goal,speed,0,native("ENTITY::GET_ENTITY_MODEL",r.van) or 0,style or 786468,12.0,-1.0) end
+        if who then native("TASK::TASK_VEHICLE_DRIVE_TO_COORD",who,r.van,r.goal,speed,0,native("ENTITY::GET_ENTITY_MODEL",r.van) or 0,style or 786476,12.0,-1.0) end
     end
     local function goal(r,from,near,far) local p=h.pickPlace(from,near,far,r.from) r.from,r.goal,r.goalName=p,{x=p[3],y=p[4],z=5.0},p[2] end
+    -- A car on this piece of road? Three lines along it at the height of a door. Not GET_CLOSEST_VEHICLE: that one crashes
+    -- inside the game now and then (34 times in 2 minutes, 2026-12-22)
+    local ray
+    local function blocked(s,face)
+        if not ray then
+            local b=vh.buffer(160) local base=tonumber(tostring(b):match("(%x+)%s*$"),16)+8
+            ray={b=b,at=(base+15)&~15} ray.off=ray.at-base
+        end
+        local ax,ay=-math.sin(face),math.cos(face)
+        for _,side in ipairs({0,-0.8,0.8}) do
+            local x,y=s.x+ay*side,s.y-ax*side
+            local id=native("SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE",{x=x-ax*6,y=y-ay*6,z=s.z+0.7},{x=x+ax*6,y=y+ay*6,z=s.z+0.7},2,me(),7)
+            for i=0,152,4 do ray.b:set_u32(i,0) end
+            native("SHAPETEST::GET_SHAPE_TEST_RESULT",id,ray.at,ray.at+16,ray.at+32,ray.at+48,false)
+            if ray.b:u32(ray.off)~=0 then return true end
+        end
+        return false
+    end
     -- The nearest free piece of road further on towards where the van is going
-    local function ahead(r,here)
+    local function ahead(r,here,wide)
+        local my=where()
         local dx,dy=r.goal.x-here.x,r.goal.y-here.y
         local d=math.max(1,math.sqrt(dx*dx+dy*dy))
         dx,dy=dx/d,dy/d
         for _,turn in ipairs({0,0.5,-0.5,1,-1}) do
-            for _,far in ipairs({60,90,130}) do
+            for _,far in ipairs(wide and {40,60,90,130,180} or {60,90,130}) do
                 local a=math.atan(dy,dx)+turn
                 local s,face=h.nodeNear({x=here.x+math.cos(a)*far,y=here.y+math.sin(a)*far,z=here.z})
-                if s and h.flat(s,here)>35 and h.flat(s,r.goal)<d-15 then
-                    local ok,car=pcall(native,"VEHICLE::GET_CLOSEST_VEHICLE",s,7.0,0,70)
-                    if not (ok and car and h.exists(car)) then
+                if s and h.flat(s,here)>(wide and 20 or 35) and h.flat(s,r.goal)<d-15 and h.flat(s,my)<250 then
+                    local ok,car=pcall(blocked,s,face)
+                    if not (ok and car) then
                         if -math.sin(face)*dx+math.cos(face)*dy<0 then face=face+math.pi end
                         return s,face
                     end
@@ -294,33 +313,60 @@ return function(h)
             end
         end
     end
-    -- In a jam (less than 12 m in 4 seconds): first round it by any way there is, then on past it. put: it may be moved
+    -- In a jam: less than 12 m in 4 seconds, or creeping along (less than 35 m in 10). First it backs up and drives round it,
+    -- then it is put on the road past it. put: it may be moved. Only a stretch of good driving ends the jam (n back to 0).
+    local ROUND=788012 -- also the wrong way, in reverse and round parked cars
     local function moving(r,here,pace,put)
+        local t=now()
         local m=r.mark
-        if not m or h.flat(m,here)>12 then r.mark={x=here.x,y=here.y,at=now(),n=0} return end
-        if now()-m.at<4000*(m.n+1) then return end
-        m.n=m.n+1
+        if not m then r.mark={x=here.x,y=here.y,at=t,n=0,from={x=here.x,y=here.y,at=t}} return end
+        if m.back then
+            if t<m.back then return end
+            vh.log(("Van on the road: backed up %.0f m, going round"):format(h.flat(m,here)))
+            m.back,m.x,m.y,m.at=nil,here.x,here.y,t
+            m.from={x=here.x,y=here.y,at=t}
+            return drive(r,pace,ROUND)
+        end
+        local creeping
+        local span=m.n>0 and 5000 or 10000 -- once it is in a jam it is looked at sooner
+        if t-m.from.at>=span then
+            creeping=h.flat(m.from,here)<span*0.0035
+            m.from={x=here.x,y=here.y,at=t}
+            if not creeping and m.n>0 then
+                m.n=0
+                vh.log("Van on the road: out of the jam")
+                drive(r,pace)
+            end
+        end
+        creeping=creeping and put -- slowed down by the player is not a jam
+        if h.flat(m,here)>12 then m.x,m.y,m.at=here.x,here.y,t if not creeping then return end end
+        if not creeping and t-m.at<4000 then return end
+        m.n,m.at=m.n+1,t
         if m.n>=2 and put then
-            local s,face=ahead(r,here)
+            local s,face=ahead(r,here,m.n>2)
             if s then
                 native("ENTITY::SET_ENTITY_COORDS",r.van,{x=s.x,y=s.y,z=s.z+0.4},false,false,false,false,0.0)
                 native("ENTITY::SET_ENTITY_HEADING",r.van,face)
                 native("VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY",r.van,false,0,false)
-                r.mark=nil
+                -- not out of it until it drives well: standing still again moves it on right away
+                r.mark={x=s.x,y=s.y,at=t,n=1,from={x=s.x,y=s.y,at=t}}
                 vh.log(("Van on the road: in a jam, moved %.0f m on"):format(h.flat(s,here)))
                 return drive(r,pace)
             end
         end
-        vh.log("Van on the road: in a jam, going round")
-        drive(r,pace,788012) -- also the wrong way, in reverse and round parked cars
+        vh.log("Van on the road: "..(creeping and "creeping" or "in a jam")..", try "..m.n)
+        local who=driver(r)
+        if who and pcall(native,"TASK::TASK_VEHICLE_TEMP_ACTION",who,r.van,3,1500) then m.x,m.y,m.back=here.x,here.y,t+1600 -- 3: back up
+        else drive(r,pace,ROUND) end
     end
     -- Every frame: few cars on the road while a van drives itself, so it doesn't end up in a jam
     function J.frame(r)
         local s=step(r)
         if r.calm==false or not s or s[1]~="hunt" and s[1]~="escort" then return end
         local ok,why=pcall(function()
-            native("VEHICLE::SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME",0.2)
-            native("VEHICLE::SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME",0.2)
+            local few=r.mark and r.mark.n>0 and 0.0 or 0.2 -- none are added while it is stuck
+            native("VEHICLE::SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME",few)
+            native("VEHICLE::SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME",few)
         end)
         if not ok then r.calm=false vh.log("Less traffic: "..tostring(why)) end
     end

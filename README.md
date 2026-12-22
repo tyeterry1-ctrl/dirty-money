@@ -75,6 +75,10 @@ And some jobs belong to one gang (or two), such as:
 **Watch your heat.** The more you carry and the more trouble you cause, the hotter you get. With high heat and a
 fat bag, someone tips off the police. Hire a lawyer with clean money to cool things down.
 
+**Plan heists.** At Kingpin, buy the Island Villa and walk up to the planning board inside. The first one is the car
+heist: take supercars out of a showroom, quiet with a tow truck or loud through the front. Each way has four setup
+missions, and the money lands in BuckMe 12 game hours later. The cash truck and the bank job are coming soon.
+
 **Keep what's yours.** Switch on ambushes and raids (Settings → Gangs and jobs) for the full risk: gangs jump you for your bag and hit your
 places while you're away. Rivals arrive in cars and chase you down. On a friendly gang's turf, they drive over to
 help you defend it.
@@ -106,6 +110,7 @@ To remove it, run **Uninstall.cmd**. Everything it replaced is kept in "Dirty Mo
 | T | Take cash from a stash into your bag |
 | B | Drop your bag into a stash |
 | L | Turn backpack loot into stash cash |
+| Hold U | Stop a heist mission (finished setups are kept) |
 | F4 | ViceMenu > Lua mods > Dirty Money, for tools |
 
 Switch off god mode and never wanted in ViceMenu, or nothing can touch you.

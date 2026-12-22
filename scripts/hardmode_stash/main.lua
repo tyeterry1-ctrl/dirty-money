@@ -7,6 +7,12 @@ local function valid(d)
     assert(type(d)=="table" and uint(d.totalEarned) and uint(d.resetCount) and type(d.properties)=="table")
     for _,k in ipairs({"lootCredit","carry","held","slots","clean"}) do assert(d[k]==nil or uint(d[k])) end
     assert(d.career==nil or type(d.career)=="boolean")
+    if type(d.heist)~="table" then d.heist=nil end
+    if not uint(d.heistNext) then d.heistNext=nil end
+    -- Heist money on its way to BuckMe: {pay, ready (game clock), name}
+    local coming={}
+    for _,x in ipairs(type(d.payouts)=="table" and d.payouts or {}) do if type(x)=="table" and uint(x.pay) and x.pay>0 and uint(x.ready) and type(x.name)=="string" and (x.tell==nil or uint(x.tell)) then coming[#coming+1]=x end end
+    d.payouts=coming[1] and coming or nil
     d.visited = d.visited or {}
     assert(type(d.visited)=="table")
     local ids, count = {}, 0
@@ -504,7 +510,9 @@ local listings={
     {"boats","Gran Calidad Boats",-1312.3,-615.5,3.6,11000,65,20000},
     {"marine","Compass Marine",-1165.0,-596.9,3.6,15000,90,30000},
     {"eternity","Eternity Apts",-1179.2,-1438.0,3.5,17500,0,75000},
-    {"borough","The Borough Condos",-861.0,-1535.8,8.6,20000,0,125000}
+    {"borough","The Borough Condos",-861.0,-1535.8,8.6,20000,0,125000},
+    -- The point is the front door. The heists are planned here, for the top rank only. The vault is always in the kitchen
+    {"villa","Island Villa",632.8,1140.2,2.8,50000,0,200000,rank="Kingpin",vault={641.5,1149.0,2.8}}
 }
 local function listingOwner(site)
     for i,p in ipairs(data.properties) do
@@ -515,6 +523,10 @@ local function nearbyListing(pos)
     for _,s in ipairs(listings) do
         if (pos.x-s[3])^2+(pos.y-s[4])^2<=20^2 and math.abs(pos.z-s[5])<=10 then return s end
     end
+end
+-- Why this place can't be bought yet, or nil
+local function listingLock(s)
+    if s.rank and rankName()~=s.rank then return s.rank.." only   |   Your rank: "..rankName() end
 end
 local listingPin,review,elapsed=nil,nil,{}
 local function pinListing(s)
@@ -558,6 +570,8 @@ local function listingPanel(s,pos,ped,id)
         if key("E") then
             pickUp(i)
         end
+    elseif listingLock(s) then
+        review=nil text=dollars(s[6]).."   |   "..listingLock(s)
     elseif usedSlots(data)>=maxSlots() then
         review=nil text="No free property slots   |   Price "..dollars(s[6])
     elseif review then
@@ -568,7 +582,7 @@ local function listingPanel(s,pos,ped,id)
             extras.buy({name=s[2],price=s[6],apply=function(d)
                 assert(usedSlots(d)<maxSlots())
                 local entry={id="site:"..s[1],name=s[2],paid=s[6],balance=0,
-                    kind=business and "business" or "luxury",capacity=s[8],coords={pos.x,pos.y,pos.z}}
+                    kind=business and "business" or "luxury",capacity=s[8],coords=s.vault or {pos.x,pos.y,pos.z}}
                 if business then entry.rate=s[7] elapsed[entry.id]=0 end
                 table.insert(d.properties,entry)
             end},pos)
@@ -577,14 +591,14 @@ local function listingPanel(s,pos,ped,id)
             do
                 local d=copy()
                 local entry={id="site:"..s[1],name=s[2],paid=s[6],balance=0,
-                    kind=business and "business" or "luxury",capacity=s[8],coords={pos.x,pos.y,pos.z}}
+                    kind=business and "business" or "luxury",capacity=s[8],coords=s.vault or {pos.x,pos.y,pos.z}}
                 if business then entry.rate=s[7] elapsed[entry.id]=0 end
                 table.insert(d.properties,entry)
                 payPlace(d,s[6],"Purchased "..s[2].." for "..dollars(s[6]))
             end
         end
     else
-        text="[E] Buy for "..dollars(s[6])..(business and "   |   Collect on site" or "   |   Vault at this spot")
+        text="[E] Buy for "..dollars(s[6])..(business and "   |   Collect on site" or s.vault and "   |   Vault in the kitchen" or "   |   Vault at this spot")
         if key("E") then review={site=s,id=id,x=pos.x,y=pos.y,z=pos.z} end
     end
     vh.draw.rect(0.22,0.80,0.46,0.093,0x101A21ED)
@@ -812,7 +826,7 @@ local garages={
 -- Where gang jobs can be: the garages and the places for sale
 local function jobPlaces()
     local out={}
-    for _,list in ipairs({garages,listings}) do for _,g in ipairs(list) do out[#out+1]=g end end
+    for _,list in ipairs({garages,listings}) do for _,g in ipairs(list) do if not g.rank then out[#out+1]=g end end end
     return out
 end
 local offer,garageGuide
@@ -1018,7 +1032,7 @@ local function phoneApp()
         markRead=gangs and gangs.markRead,
         goal=function() return goals and data.career and goals.current() or nil end,
         goals=function() return goals.rows() end,
-        upgrades=function(i) local p=data.properties[i]             local out=p and baseRate(p) and extras.washRows(i) or {}
+        upgrades=function(i) local p=data.properties[i]             local out=p and (p.id=="site:villa" and extras.payoutRows() or baseRate(p) and extras.washRows(i)) or {}
             for _,r in ipairs(gangs and p and gangs.place(p,baseRate(p)) or {}) do out[#out+1]=r end
             return out
         end,
@@ -1046,7 +1060,7 @@ local function phoneApp()
             local out={}
             for k,s in ipairs(listings) do
                 out[k]={key=k,name=s[2],price=s[6],owned=listingOwner(s)~=nil,colour=(s[7]>0 and types.business or types.luxury).colour,
-                    info=s[7]>0 and "Earns "..dollars(s[7]).." a minute" or "Home, holds "..dollars(s[8])}
+                    info=s.rank and not listingOwner(s) and s.rank.." only, plan heists here" or s[7]>0 and "Earns "..dollars(s[7]).." a minute" or "Home, holds "..dollars(s[8])}
             end
             return out
         end,
@@ -1068,9 +1082,10 @@ local function phoneApp()
             local s=listings[k]
             if not s then return end
             if listingOwner(s) then return note("You own "..s[2].." already.") end
+            if listingLock(s) then return note(s[2]..": "..listingLock(s)) end
             if usedSlots(data)>=maxSlots() then return note("No free property slots.") end
             local d=copy()
-            local entry={id="site:"..s[1],name=s[2],paid=s[6],balance=0,kind=s[7]>0 and "business" or "luxury",capacity=s[8],coords={s[3],s[4],s[5]}}
+            local entry={id="site:"..s[1],name=s[2],paid=s[6],balance=0,kind=s[7]>0 and "business" or "luxury",capacity=s[8],coords=s.vault or {s[3],s[4],s[5]}}
             if s[7]>0 then entry.rate=s[7] elapsed[entry.id]=0 end
             table.insert(d.properties,entry)
             extras.buckPay(d,s[6],"Purchased "..s[2].." for "..dollars(s[6]),function()
@@ -1264,7 +1279,7 @@ local function onLoad()
         career=applyTerms,
         flight=function(...) if select("#",...)>0 then flight=(...) end return flight end})
     local made,g=pcall(function()
-        return require("gangs")({note=note,dollars=dollars,copy=copy,commit=function(d) return commit(d) end,pay=pay,buck=payPlace,
+        return require("gangs")({clock=extras.clock,note=note,dollars=dollars,copy=copy,commit=function(d) return commit(d) end,pay=pay,buck=payPlace,
             buckOnly=function(d,cost,text) extras.buckPay(d,cost,text,function() note("BuckMe needs more than "..dollars(cost).." for that.") end) end,earn=earn,places=jobPlaces(),handle=handle,count=function(d,k) if goals then goals.bump(d,k) end end,
             get=function() return data end,name=propertyName,close=function() if app then app.close() end end,chat=function() return app and app.talking() end,
             capacity=capacityOf,loot=extras.stash,
@@ -1289,6 +1304,20 @@ local function onLoad()
                 and not native("PLAYER::IS_PLAYER_ONLINE") and native("PLAYER::PLAYER_PED_ID")~=nil end})
     end)
     if set then goals=gl else vh.log("Goals are off: "..tostring(gl)) end
+    local heist
+    local able,hs=pcall(function()
+        return require("heist")({clock=extras.clock,dollars=dollars,pay=pay,copy=copy,commit=commit,success=success,get=function() return data end,
+            wallet=function() local ok,w=pcall(inspectCash) return ready and ok and uint(w) and w or nil end,
+            idle=function() return not locked and not flight and not extras.active() and not native("PLAYER::IS_PLAYER_ONLINE") and native("PLAYER::PLAYER_PED_ID")~=nil end})
+    end)
+    if able then
+        heist=hs
+        vh.every(250,function()
+            if not heist then return end
+            local ok,why=pcall(heist.tick)
+            if not ok then vh.log("Heists stopped: "..tostring(why)) heist=nil end
+        end)
+    else vh.log("Heists are off: "..tostring(hs)) end
     local linked,why=pcall(function()
         require("saves")({note=note,valid=valid,copy=copy,get=function() return data end,
             locked=function() return locked end,flying=function() return flight~=nil end,
@@ -1297,6 +1326,7 @@ local function onLoad()
                 if app then app.close() end
                 if gangs then pcall(gangs.forget) end
                 if not extras.restore(d) then return false end
+                if heist then pcall(heist.forget) end
                 lostBag,jailed,menu,buying,offer,review,pendingRelease=false,false,nil,false,nil,nil,nil
                 if pin then vh.marker_remove(pin) end
                 pin,pinned,selected=nil,nil,1

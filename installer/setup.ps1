@@ -37,7 +37,7 @@ function Find-Vodka {
 }
 
 Say ''
-Say 'Dirty Money 0.42.0' 'Magenta'
+Say 'Dirty Money 0.43.0' 'Magenta'
 Say 'For GTA VI offline story mode on VODKA.'
 Say ''
 if (-not $Folder) { $Folder = Find-Vodka }
@@ -71,7 +71,7 @@ if ($Uninstall) {
     if (-not $Yes -and (Read-Host 'Remove Dirty Money from it? (y/n)') -notmatch '^\s*y') { Say 'Nothing was changed.'; exit 0 }
     try {
         $files = @($plugins | ForEach-Object { Join-Path $mods $_ })
-        foreach ($m in 'hardmode_stash', 'bag_pay') {
+        foreach ($m in 'hardmode_stash', 'bag_pay', 'heist_board', 'car_heist') {
             $d = Join-Path $mods "scripts\$m"
             if (Test-Path -LiteralPath $d) { $files += @(Get-ChildItem -LiteralPath $d -Recurse -File | ForEach-Object { $_.FullName }) }
         }
@@ -79,7 +79,7 @@ if ($Uninstall) {
         $files = @($files | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
         foreach ($f in $files) { Save-Old $f }
         foreach ($f in $files) { Remove-Item -LiteralPath $f -Force }
-        foreach ($m in 'hardmode_stash', 'bag_pay') {
+        foreach ($m in 'hardmode_stash', 'bag_pay', 'heist_board', 'car_heist') {
             $d = Join-Path $mods "scripts\$m"
             if ((Test-Path -LiteralPath $d) -and -not (Get-ChildItem -LiteralPath $d -Recurse -File)) { Remove-Item -LiteralPath $d -Recurse -Force }
         }
@@ -112,7 +112,7 @@ if (-not $Yes -and (Read-Host 'Install? (y/n)') -notmatch '^\s*y') { Say 'Nothin
 try {
     if ($newHook) { Put $ours $dll }
     if ($newMenu) { Put (Join-Path $src 'vicehook\ViceMenu.asi') $menu }
-    foreach ($m in 'hardmode_stash', 'bag_pay') {
+    foreach ($m in 'hardmode_stash', 'bag_pay', 'heist_board', 'car_heist') {
         $d = Join-Path $mods "scripts\$m"
         # An update: the player's own stash is copied first as well
         if (Test-Path -LiteralPath $d) { Get-ChildItem -LiteralPath $d -Filter *.json -File | ForEach-Object { Save-Old $_.FullName } }
