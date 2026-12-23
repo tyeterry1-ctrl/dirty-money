@@ -4,20 +4,45 @@
 
 Buy businesses that earn cash while you play. That cash is dirty: you have to pick it up and carry it to a safe
 house, and if you die or get arrested on the way, it's gone. Wash it through your bank to make it clean, take jobs
-from the city's gangs, keep the police off your back, and work your way up from Nobody to Kingpin.
+from the city's gangs, keep the police off your back, and work your way up from Nobody to Kingpin. Then start planning
+heists.
 
 Everything runs from **Sunset Holdings**, an app on your in-game phone.
 
 **[Download the latest version](../../releases/latest)** (the zip under Assets). Needs GTA VI 1.0.2.1 on VODKA,
 offline story mode only.
 
-## Update notices
+## Heists
 
-Sunset Holdings shows a Dirty Money update notice when a newer stable version is available. Press Enter on it to open the GitHub page in your browser.
+![A supercar in the showroom](pictures/heist-showroom.jpg)
 
-With ViceHook update checks enabled, HardmodeUpdates.asi sends a background HTTPS HEAD request to github.com/tyeterry1-ctrl/dirty-money/releases/latest at startup, at most once per 24 hours. It reads the version from the redirect without following it. No save data is sent. The last successful result is kept locally if the connection fails. No files are downloaded or installed automatically.
+**Steal a supercar out of a showroom, your way.** Reach Kingpin, buy the Island Villa and walk up to the planning board inside. Pick the job, pay for the setup and get to work. The best cars can bring in around $330,000.
 
-To turn off checks, set check=0 under [updates] in mods/ViceHook.ini and restart the game. This also disables ViceHook's own update checks. If you haven't enabled checks, the plugin stays offline.
+### Quiet: Just a Tow Job
+
+![The car on the back of the tow truck](pictures/heist-quiet.jpg)
+
+Cut the cameras, pay off the receptionist and drive out with the car on the back of your tow truck.
+
+- **Steal a tow truck** and hide it until the day
+- **Get the outfits** so you look like you belong there
+- **Get the paperwork** and the guard at the gate lets you through for free
+- **Find a buyer** who pays more than the usual fence
+
+### Loud: Smash and Grab
+
+![Two pickups blocking the road](pictures/heist-loud.jpg)
+
+Go in armed, set off the alarm and drive the car out through the glass. The more you wreck it, the less it's worth.
+
+- **Set up the Pay n Spray** for your getaway
+- **Block the roads** so your crew can shut the road behind you
+- **Pay off a gang** and fewer police come after you
+- **Help the buyer** out of trouble and they pay you more
+
+The first two setups are a must for each way. The others make the job easier or pay more. Setting it up costs $20,000 quiet or $15,000 loud in dirty cash. The money lands in BuckMe 12 game hours after the heist, and the next one can start after 2 real hours.
+
+**Next up: the cash truck and the bank job.**
 
 ## Gang pickups and deliveries
 
@@ -75,10 +100,6 @@ And some jobs belong to one gang (or two), such as:
 **Watch your heat.** The more you carry and the more trouble you cause, the hotter you get. With high heat and a
 fat bag, someone tips off the police. Hire a lawyer with clean money to cool things down.
 
-**Plan heists.** At Kingpin, buy the Island Villa and walk up to the planning board inside. The first one is the car
-heist: take supercars out of a showroom, quiet with a tow truck or loud through the front. Each way has four setup
-missions, and the money lands in BuckMe 12 game hours later. The cash truck and the bank job are coming soon.
-
 **Keep what's yours.** Switch on ambushes and raids (Settings → Gangs and jobs) for the full risk: gangs jump you for your bag and hit your
 places while you're away. Rivals arrive in cars and chase you down. On a friendly gang's turf, they drive over to
 help you defend it.
@@ -114,6 +135,14 @@ To remove it, run **Uninstall.cmd**. Everything it replaced is kept in "Dirty Mo
 | F4 | ViceMenu > Lua mods > Dirty Money, for tools |
 
 Switch off god mode and never wanted in ViceMenu, or nothing can touch you.
+
+## Update notices
+
+Sunset Holdings shows a Dirty Money update notice when a newer stable version is available. Press Enter on it to open the GitHub page in your browser.
+
+With ViceHook update checks enabled, HardmodeUpdates.asi sends a background HTTPS HEAD request to github.com/tyeterry1-ctrl/dirty-money/releases/latest at startup, at most once per 24 hours. It reads the version from the redirect without following it. No save data is sent. The last successful result is kept locally if the connection fails. No files are downloaded or installed automatically.
+
+To turn off checks, set check=0 under [updates] in mods/ViceHook.ini and restart the game. This also disables ViceHook's own update checks. If you haven't enabled checks, the plugin stays offline.
 
 ## If something goes wrong
 
