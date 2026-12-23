@@ -16,27 +16,93 @@ function Hash([string]$f) {
     try { return ([BitConverter]::ToString($s.ComputeHash($r)) -replace '-', '').ToLower() } finally { $r.Dispose(); $s.Dispose() }
 }
 
-function Find-Vodka {
-    $l = $env:LOCALAPPDATA
+# --- finding VODKA (the same in setup.ps1 and vise.ps1) ---
+$noteFile = Join-Path $env:LOCALAPPDATA 'DirtyMoney\vodka-folder.txt'   # the VODKA folder used last time
+function Test-Vodka([string]$d) { return [bool]($d -and (Test-Path -LiteralPath $d -PathType Container) -and (Test-Path -LiteralPath (Join-Path $d 'vodka.exe') -PathType Leaf)) }
+function Save-Place([string]$d) {
+    try { [void][IO.Directory]::CreateDirectory((Split-Path -Parent $noteFile)); [IO.File]::WriteAllText($noteFile, $d) } catch { }
+}
+
+function Get-Roots {
+    # Desktop, Downloads and Documents first, then the fixed drives. No network or USB drives.
+    $r = @([Environment]::GetFolderPath('Desktop'), (Join-Path $env:USERPROFILE 'Desktop'), (Join-Path $env:USERPROFILE 'Downloads'),
+        [Environment]::GetFolderPath('MyDocuments'), $env:USERPROFILE)
+    $r += @([IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady } | ForEach-Object { $_.RootDirectory.FullName })
+    return $r
+}
+
+function Search-Vodka([string[]]$Roots, [int]$Depth = 6, [int]$Seconds = 20) {
+    # Looks only at folder names and for vodka.exe, level by level, so the likely places come first.
+    $skip = 'Windows', 'ProgramData', '$Recycle.Bin', 'System Volume Information', 'Recovery', 'WinSxS', 'node_modules', '.git', 'deps', 'Dirty Money backup'
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $seen = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $queue = New-Object 'Collections.Generic.Queue[object]'
     $found = @()
-    foreach ($d in "$l\AmericasLauncher\sources\vodka\target\release", "$l\VODKA", "$l\VODKA\bin") {
-        if (Test-Path -LiteralPath "$d\vodka.exe") { $found += $d }
+    foreach ($r in $Roots) { if ($r -and [IO.Directory]::Exists($r) -and $seen.Add($r.TrimEnd('\'))) { $queue.Enqueue(@($r, 0)) } }
+    while ($queue.Count -and $clock.Elapsed.TotalSeconds -lt $Seconds) {
+        $d, $level = $queue.Dequeue()
+        if ([IO.File]::Exists([IO.Path]::Combine($d, 'vodka.exe'))) { $found += $d.TrimEnd('\'); continue }
+        if ($level -ge $Depth) { continue }
+        try { $subs = [IO.Directory]::GetDirectories($d) } catch { continue }
+        foreach ($s in $subs) {
+            if ($skip -contains [IO.Path]::GetFileName($s)) { continue }
+            if ($seen.Add($s)) { $queue.Enqueue(@($s, ($level + 1))) }
+        }
     }
+    return $found
+}
+
+function Select-Vodka([string[]]$found) {
+    if ($found.Count -eq 1) { return $found[0] }
+    Say 'More than one VODKA was found:'
+    for ($i = 0; $i -lt $found.Count; $i++) { Say "  $($i + 1). $($found[$i])" }
+    for ($try = 0; $try -lt 5; $try++) {
+        $n = 0
+        if ([int]::TryParse((Read-Host 'Which one do you play with? Type its number'), [ref]$n) -and $n -ge 1 -and $n -le $found.Count) { return $found[$n - 1] }
+        Say "Type a number from 1 to $($found.Count)." 'Yellow'
+    }
+    Stop-Here 'No folder chosen. Nothing was changed.'
+}
+
+function Read-Vodka {
+    Say 'VODKA was not found by itself.'
+    for ($try = 0; $try -lt 5; $try++) {
+        $a = "$(Read-Host 'Drag vodka.exe into this window and press Enter')".Trim().TrimStart('&').Trim().Trim('"', "'")
+        if ($a -like '*.exe') { try { $a = Split-Path -Parent $a } catch { $a = '' } }
+        $ok = $false
+        try { $ok = Test-Vodka $a } catch { }
+        if ($ok) { return $a }
+        if ($a) { Say "There is no vodka.exe in '$a'. Try again." 'Yellow' }
+        else { Say 'That was empty. Open the folder you start VODKA from, then drag the file vodka.exe onto this window.' 'Yellow' }
+    }
+    Stop-Here 'VODKA was not found. Nothing was changed.'
+}
+
+function Find-Vodka([string[]]$Roots = (Get-Roots)) {
+    # 1. The game that is running now
+    $run = @(Get-Process vodka -ErrorAction SilentlyContinue | Where-Object { $_.Path } | ForEach-Object { Split-Path -Parent $_.Path } | Select-Object -Unique)
+    if ($run.Count -eq 1) { Save-Place $run[0]; return $run[0] }
+    # 2. The folder this was extracted in, or the two above it
+    $d = $here
+    for ($i = 0; $i -lt 3 -and $d; $i++) { if (Test-Vodka $d) { return $d }; $d = Split-Path -Parent $d }
+    # 3. The one used last time
+    try { $last = [IO.File]::ReadAllText($noteFile).Trim(); if (Test-Vodka $last) { return $last } } catch { }
+    # 4. Where launchers put it
+    $l = $env:LOCALAPPDATA
+    $found = @("$l\AmericasLauncher\sources\vodka\target\release", "$l\VODKA", "$l\VODKA\bin" | Where-Object { Test-Vodka $_ })
     if (-not $found -and (Test-Path -LiteralPath "$l\AmericasLauncher")) {
         $found = @(Get-ChildItem -LiteralPath "$l\AmericasLauncher" -Filter vodka.exe -Recurse -ErrorAction SilentlyContinue |
             Where-Object { $_.FullName -notmatch '\\deps\\' } | ForEach-Object { $_.DirectoryName } | Select-Object -Unique)
     }
-    if ($found.Count -eq 1) { return $found[0] }
-    if ($found.Count -gt 1) {
-        Say 'More than one VODKA was found:'
-        for ($i = 0; $i -lt $found.Count; $i++) { Say "  $($i + 1). $($found[$i])" }
-        $n = 0
-        if ([int]::TryParse((Read-Host 'Which one do you play with? Type its number'), [ref]$n) -and $n -ge 1 -and $n -le $found.Count) { return $found[$n - 1] }
-        Stop-Here 'No folder chosen. Nothing was changed.'
+    # 5. Anywhere else likely
+    if (-not $found) {
+        Say 'Looking for VODKA on this PC. This can take up to 20 seconds...'
+        $found = @(Search-Vodka $Roots)
     }
-    Say 'VODKA was not found by itself.'
-    return (Read-Host 'Drag vodka.exe into this window and press Enter')
+    if ($found) { return (Select-Vodka $found) }
+    return (Read-Vodka)
 }
+# --- end of finding VODKA ---
 
 function Put-Phone {
     # The same two files Install.cmd puts in place when VISE is there. A different copy already there is kept first in
@@ -114,5 +180,6 @@ try {
 } catch { Stop-Here "Stopped: $($_.Exception.Message)" }
 finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 Say ''
+Save-Place $Folder
 Say 'VISE 0.7.1 is installed, and Sunset Holdings has its phone icon.' 'Green'
 Say 'Start the game. Press Insert for the VISE Menu.'
