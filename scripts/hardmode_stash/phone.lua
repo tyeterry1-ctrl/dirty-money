@@ -175,7 +175,7 @@ return function(c)
                     c.markRead(s.thread)
                 end
                 or s.gang and function() P.gang=s.gang open("gang") end
-                or s.page and function() if s.page=="stashes" then P.stashes=c.stashes() end open(s.page) end
+                or s.page and function() P.sum,P.typed=nil,nil if s.page=="stashes" then P.stashes=c.stashes() end open(s.page) end
                 or s.ask and function() ask={text=s.ask.text,detail=s.ask.detail,yes=s.ask.yes,red=not s.ask.calm,run=s.go} end or s.go}
         end
     end
@@ -194,6 +194,8 @@ return function(c)
                 go=function() ask={text="Buy a property slot?",detail=dollars(h.slot).." from BuckMe, or bag and wallet",yes="Buy",run=c.slot} end} end
             out[#out+1]={title="Find a property",sub="Businesses and luxury homes",right=">",dot=PINK,go=function() open("shops") end}
             out[#out+1]={title="Stash houses",sub="Safe places to drop your cash",right=">",dot=0xFF6168FF,go=function() P.stashes=c.stashes() open("stashes") end}
+            local past=c.heists and c.heists(true)
+            if past then out[#out+1]={title=past.title,sub=past.sub,right=past.right,dot=0xD9A520FF,go=function() open("heists") end} end
         elseif screen=="place" then
             local at
             for i,p in ipairs(h.rows) do if p.id==P.place then at=p at.i=i end end
@@ -204,6 +206,24 @@ return function(c)
                     ask={text="Release "..fit(at.name,20).."?",detail="You lose "..dollars(at.balance).." for good",yes="Release",red=true,run=function() c.release(at.i,at.id,at.balance) open("home") end}
                 end}
             return out,h,at
+        elseif screen=="washfrom" then -- laundering: which stash
+            local list=c.washFrom(P.place)
+            if #list==0 then open("place") return items() end
+            h.head={title="Launder cash",sub="Which stash is it in?"}
+            for _,s in ipairs(list) do out[#out+1]={title=s.name,sub="Stored there",right=dollars(s.balance),dot=0xFF6168FF,go=function() P.from,P.sum,P.typed=s.id,nil,nil open("wash") end} end
+        elseif screen=="wash" then -- and how much
+            local deal=c.washDeal(P.place,P.from)
+            if not deal then open("place") return items() end
+            P.deal=deal
+            P.sum=math.min(P.sum or deal.most,deal.most)
+            local n=P.sum
+            h.head={title="Launder cash",sub="From "..fit(deal.name,24)..", up to "..dollars(deal.most)}
+            out[1]={title="<  "..dollars(n).."  >",sub="Left / Right to change, or type it",go=function()
+                if n<deal.least then return c.note("At least "..dollars(deal.least)..".") end
+                ask={text="Launder "..dollars(n).."?",detail=dollars(deal.pay(n)).." to BuckMe, takes "..deal.time,yes="Launder",run=function() if c.wash(P.place,P.from,n) then open("place") end end}
+            end}
+            out[2]={title="Moving it costs "..dollars(deal.move(n)),sub="The business keeps "..dollars(n-deal.move(n)-deal.pay(n)).." too",soft=true,go=out[1].go}
+            out[3]={title="You get "..dollars(deal.pay(n)),sub="In BuckMe, after "..deal.time.." of game time",soft=true,go=out[1].go}
         elseif screen=="pickup" or screen=="delivery" then
             local list
             list,h.head=c.pickup(P.gang,screen=="delivery")
@@ -219,6 +239,10 @@ return function(c)
         elseif screen=="goals" then
             local list
             list,h.head=c.goals()
+            add(out,list)
+        elseif screen=="heists" then
+            local list
+            list,h.head=c.heists()
             add(out,list)
         elseif screen=="settings" then
             for i,s in ipairs(c.settings()) do out[i]={title=s.title,sub=s.sub,right=">",red=s.red,go=function() P.group=i open("setting") end} end
@@ -306,7 +330,7 @@ return function(c)
                 d.text(unread>9 and "9+" or tostring(unread),x+w/2+0.041,0.8945,0.016,on and PINK or WHITE,1)
             end
         end
-        d.text("Left / Right  tabs     Enter  select     Backspace  back",0.5,0.956,0.018,SOFT,1)
+        d.text((screen=="wash" and "Left / Right  amount" or "Left / Right  tabs").."     Enter  select     Backspace  back",0.5,0.956,0.018,SOFT,1)
         if ask then
             d.rect(0,0,1,1,0x000000A0)
             box(0.07,0.36,0.86,0.270,WHITE,0.026)
@@ -316,6 +340,23 @@ return function(c)
             box(0.12,0.525,0.36,0.070,ask.pick~=2 and INK or b) box(0.52,0.525,0.36,0.070,ask.pick==2 and a or b)
             d.text("Cancel",0.30,0.544,0.027,ask.pick~=2 and WHITE or INK,1)
             d.text(ask.yes,0.70,0.544,0.027,ask.pick==2 and WHITE or INK,1)
+        end
+    end
+    -- The amount to launder: steps with left and right, or digits. A new number starts after a short rest
+    local function change(way)
+        local deal=P.deal
+        local step=25000
+        for _,s in ipairs({500,1000,2500,5000,10000}) do if deal.most<=s*20 then step=s break end end
+        local n=way>0 and (P.sum//step+1)*step or (P.sum-1)//step*step
+        P.sum,P.typed=math.max(math.min(deal.least,deal.most),math.min(deal.most,n)),nil
+    end
+    local function digits()
+        for n=0,9 do
+            vh.block_input(tostring(n))
+            if vh.key_pressed(tostring(n)) then
+                local fresh=not P.typed or vh.ticks()-P.typed>2000
+                P.sum,P.typed=math.min(P.deal.most,(fresh and 0 or P.sum)*10+n),vh.ticks()
+            end
         end
     end
     local names={up={"0x26"},down={"0x28"},left={"0x25"},right={"0x27"},a={"0x0D"},b={"0x08","0x1B"}}
@@ -405,16 +446,18 @@ return function(c)
             end
         elseif armed then
             if screen=="thread" and (hit.up or hit.down) then chatMove(list,hit.up)
+            elseif screen=="wash" and (hit.left or hit.right) then change(hit.right and 1 or -1)
             elseif hit.left or hit.right then open(tabs[(tabAt()-1+(hit.right and 1 or -1))%#tabs+1][1])
             elseif hit.up then row=(row-2)%#list+1
             elseif hit.down then row=row%#list+1
             elseif hit.b then
                 if screen=="home" then close() return true end
                 local from=screen
-                open((screen=="pickup" or screen=="delivery") and "gang" or screen=="gang" and "gangs" or screen=="thread" and "messages" or screen=="shop" and "shops" or screen=="setting" and "settings" or "home")
+                open(screen=="wash" and "washfrom" or screen=="washfrom" and "place" or (screen=="pickup" or screen=="delivery") and "gang" or screen=="gang" and "gangs" or screen=="thread" and "messages" or screen=="shop" and "shops" or screen=="setting" and "settings" or "home")
                 if screen=="settings" then row=from=="setting" and P.group or 1 end
             elseif hit.a and list[row] then list[row].go() end
         end
+        if armed and not ask and screen=="wash" and P.deal then digits() end
         if not screen then return false end -- a row closed the app
         if c.busy() then close() return false end
         list,h,at=items()

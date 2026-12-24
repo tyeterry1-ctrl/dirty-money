@@ -1,3 +1,4 @@
+local UI=require("hud")
 -- Gangs: reputation, rivals, heat, ambushes, raids, protection, payback, business upgrades and supplies.
 -- Everything lives in data.world, so a save without it works as before. Each feature has its own switch.
 -- c: get, copy, commit, pay(d,cost,text), busy(), note, dollars, places (pickup points), turf(p,list), name(i), close()
@@ -11,7 +12,7 @@ return function(c)
     local sms={} -- messages and job texts: one table, as this function is close to Lua's limit of 200 locals
     local byKey={}
     for _,g in ipairs(gangs) do
-        local v=require("voices")[g[1]]
+        local v=require("gang_texts")[g[1]]
         byKey[g[1]]=g
         g[3],g.friend,g.about,g.work,g.v=v.rival,v.friend,v.about,v.work,v
         g.jobs={}
@@ -212,7 +213,7 @@ return function(c)
     local function aligned()
         if refAt==nil then
             refAt=false
-            local base=tonumber((tostring(ref):match("(%x+)%s*$") or ""),16)
+            local base=(function(p) return p and (ref.set_entity and ((p+31)&~15)-8 or p) end)(tonumber((tostring(ref):match("(%x+)%s*$") or ""),16))
             if base then
                 base=base+8
                 local at=(base+15)&~15
@@ -295,12 +296,12 @@ return function(c)
     -- pause: called between the looks, so the search is spread over a few frames
     local function roadSpot(me,pause,far)
         if roadAt==nil then
-            local base=tonumber((tostring(road):match("(%x+)%s*$") or ""),16)
+            local base=(function(p) return p and (road.set_entity and ((p+31)&~15)-8 or p) end)(tonumber((tostring(road):match("(%x+)%s*$") or ""),16))
             roadAt=base and ((base+8+15)&~15) or false
         end
         local pos=roadAt and native("ENTITY::GET_ENTITY_COORDS",me,false)
         if not pos then return nil end
-        local off=roadAt-tonumber(tostring(road):match("(%x+)%s*$"),16)-8
+        local off=roadAt-(function(p) return p and (road.set_entity and ((p+31)&~15)-8 or p) end)(tonumber(tostring(road):match("(%x+)%s*$"),16))-8
         local look=native("ENTITY::GET_ENTITY_FORWARD_VECTOR",me) or {x=1,y=0}
         local back,best=math.atan(-look.y,-look.x),nil
         for _,away in ipairs(far==1 and {45,60,80} or far and {60,45,85,110,140} or {75,100,55}) do
@@ -315,6 +316,7 @@ return function(c)
                         local p=exists(car.van) and native("ENTITY::GET_ENTITY_COORDS",car.van,false)
                         if p and metres(p,s)<15 then free=false end
                     end
+                    if free and s then free=select(2,pcall(native,"MISC::IS_POSITION_OCCUPIED",{x=s.x,y=s.y,z=s.z+1},3.0,false,true,true,false,false,me,false))~=true end
                     if free and d>40 and d<(far and 150 or 130) and math.abs(s.z-pos.z)<12 then
                         local h=road:f32(off+32) or 0
                         -- Roads run both ways: face the way that leads to the player
@@ -331,7 +333,7 @@ return function(c)
     -- The road nearest to a point, for a car to stop on instead of driving at a spot it can't reach
     local function nodeNear(p)
         if not roadAt or not p then return nil end
-        local off=roadAt-tonumber(tostring(road):match("(%x+)%s*$"),16)-8
+        local off=roadAt-(function(p) return p and (road.set_entity and ((p+31)&~15)-8 or p) end)(tonumber(tostring(road):match("(%x+)%s*$"),16))-8
         if native("PATHFIND::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING",p,roadAt,roadAt+32,1,3.0,false)~=true then return nil end
         local s=road:vector(off)
         if s and math.abs(s.z-p.z)<10 and metres(s,p)<60 then return s,road:f32(off+32) or 0 end
@@ -728,7 +730,7 @@ return function(c)
     vh.every(250,function()
         local good,err=pcall(sms.noPolice)
         if not good and not sms.peaceError then sms.peaceError=true vh.log("Gang fight, police: "..tostring(err)) end
-        pcall(sms.edges) -- a van to follow, see jobs.lua
+        pcall(sms.edges) -- a van to follow, see gang_jobs.lua
         local ok,why=pcall(wake)
         if not ok then vh.log("Gang fight orders: "..tostring(why)) if fight then for _,x in ipairs(fight.foes) do x.awake=true end end end
     end)
@@ -1251,29 +1253,30 @@ return function(c)
             end
         end)
     end
+    local choiceHeld
     local function talk(r)
         local x=r.debtor
         if not x or x.at or x.lines or x.asking then return end
         if not freeNow() then return note("Finish what you're doing in the story first.") end
         local me=native("PLAYER::PLAYER_PED_ID")
         native("TASK::TASK_TURN_PED_TO_FACE_ENTITY",x.ped,me,-1,0.0,0.0,0.0)
+        choiceHeld=true -- the A that began it does not skip the first line
         say(x,{{"You",gname(r.gang).." sent me. You owe them money."},{x.name,x.asked and x.mood[2] or x.mood[1]}},function() x.asking=true end)
     end
     -- The conversation box. Says whether it was drawn.
-    local choiceHeld
     local function talkFrame(r)
         local x=r.debtor
         if not x or not (x.lines or x.asking) then return false end
         local title,text,colour
         local pad=vh.pad() or {}
-        local held=pad.left or pad.up or pad.right or pad.x or false
+        local held=pad.left or pad.up or pad.right or pad.a or false
         local fresh=held and not choiceHeld
         choiceHeld=held
-        for k=1,3 do vh.block_input(tostring(k)) end
+        for k=1,3 do vh.block_input(tostring(k)) end if vh.pad_on() then vh.block_input("pad") end -- A, not X: X would hit them
         if x.lines then
             local l=x.lines[x.line]
             title,text,colour=l[1],l[2],l[1]=="You" and 0xFF8FC8FF or 0xFFD05AFF
-            if vh.ticks()>=x.till or vh.key_pressed("E") or fresh and pad.x then
+            if vh.ticks()>=x.till or vh.key_pressed("E") or fresh and pad.a then
                 x.line,x.till=x.line+1,vh.ticks()+3200
                 if not x.lines[x.line] then
                     local after=x.after
@@ -1282,14 +1285,15 @@ return function(c)
                 end
             end
         else
-            title,text,colour=x.name..":  "..(x.asked and x.mood[2] or x.mood[1]),"[1] Ask nicely      [2] Threaten      [3] Take half",0xFFD05AFF
+            title,text,colour=x.name..":  "..(x.asked and x.mood[2] or x.mood[1]),not UI.native and vh.pad_on() and "D-pad:   Left  Ask nicely      Up  Threaten      Right  Take half" or "[1] Ask nicely      [2] Threaten      [3] Take half",0xFFD05AFF
             for k,b in ipairs({"left","up","right"}) do
                 if vh.key_pressed(tostring(k)) or fresh and pad[b] then ask(r,x,k) break end
             end
         end
-        vh.draw.rect(0.22,0.80,0.56,0.093,0x101A21ED)
-        vh.draw.text(title,0.23,0.811,0.020,colour)
-        vh.draw.text(text,0.23,0.846,0.023,0xFFFFFFFF)
+        if UI.native then UI.talk(x.lines and title..": "..text or title) if not x.lines then UI.text(text) end return true end
+        UI.box(0.22,0.80,0.56,0.093,0x101A21ED)
+        UI.old(title,0.23,0.811,0.020,colour)
+        UI.old(text,0.23,0.846,0.023,0xFFFFFFFF)
         return true
     end
     local function debtTick(r,pos)
@@ -1374,7 +1378,7 @@ return function(c)
         -- On the nearest road, never beside the building: places can sit inside or up against one
         if roadAt==nil then roadSpot(me) end
         if roadAt then
-            local off=roadAt-tonumber(tostring(road):match("(%x+)%s*$"),16)-8
+            local off=roadAt-(function(p) return p and (road.set_entity and ((p+31)&~15)-8 or p) end)(tonumber(tostring(road):match("(%x+)%s*$"),16))-8
             for k=0,7 do
                 local a=(r.turn or 0)+k*0.8
                 local want={x=r.to.x+math.cos(a)*15,y=r.to.y+math.sin(a)*15,z=level}
@@ -1914,8 +1918,8 @@ return function(c)
         else
             msg="Amount $"..(r.input or "").."_   [E] "..(r.input and "Review" or "All "..dollars(available)).."   [R] Erase   [Q] Cancel"
         end
-        vh.draw.rect(0.19,0.86,0.62,0.05,0x3A1030DC)
-        vh.draw.text(msg,0.5,0.872,0.022,0xFFFFFFFF,1)
+        UI.box(0.19,0.86,0.62,0.05,0x3A1030DC)
+        UI.text(msg,0.5,0.872,0.022,0xFFFFFFFF,1)
         if vh.key_pressed("Q") then
             if r.quote or r.input then r.quote,r.input=nil,nil else stopRun() note("Delivery cancelled. No fee charged.") end
         elseif fit and r.quote then
@@ -1934,6 +1938,7 @@ return function(c)
                 if vh.key_pressed(tostring(n)) and #(r.input or "")<10 then r.input=(r.input or "")..n end
             end
             if vh.key_pressed("R") and r.input then r.input=#r.input>1 and r.input:sub(1,-2) or nil end
+            r.input=vh.pad_amount(r.input or "") if r.input=="" then r.input=nil end
             if vh.key_pressed("E") then
                 local amount=tonumber(r.input) or available
                 if amount>0 and amount<=available then r.quote=amount r.quoteUntil=vh.ticks()+15000
@@ -1952,8 +1957,8 @@ return function(c)
         local msg=r.quote and pickup.receipt(r,amount).."   [Y] Send   [Q] Cancel"
             or "[E] Cash "..dollars(amount).."   [L] Backpack loot   [Q] Dismiss van"
         if not fit then msg="Pickup locked   [Q] Dismiss van" end
-        vh.draw.rect(0.19,0.86,0.62,0.05,0x3A1030DC)
-        vh.draw.text(msg,0.5,0.872,0.022,0xFFFFFFFF,1)
+        UI.box(0.19,0.86,0.62,0.05,0x3A1030DC)
+        UI.text(msg,0.5,0.872,0.022,0xFFFFFFFF,1)
         if vh.key_pressed("Q") then
             if r.quote then r.quote=nil else stopRun() note("Pickup finished.") end
         elseif not fit then return true
@@ -2004,7 +2009,6 @@ return function(c)
             else aim(table.unpack(r.stop)) end
         end
     end
-    local padHeld=false
     -- Every frame. True while it has the screen or the button, so nothing else reacts to the same press.
     function G.busy() return run~=nil or fight~=nil end
     function G.frame()
@@ -2038,16 +2042,15 @@ return function(c)
             elseif native("ENTITY::GET_ENTITY_SPEED",r.van)>3 then text="Stop to deliver"
             else text,act="[E] Deliver the van",handOver end
         end
-        vh.draw.rect(0.34,0.86,0.32,0.05,0x3A1030DC)
-        vh.draw.text(text,0.5,0.872,0.024,0xFFFFFFFF,1)
-        local pad=(vh.pad() or {}).x==true
-        local press=vh.key_pressed("E") or pad and not padHeld
-        padHeld=pad
+        UI.ask(text)
+        UI.box(0.34,0.86,0.32,0.05,0x3A1030DC)
+        UI.old(text,0.5,0.872,0.024,0xFFFFFFFF,1)
+        local press=vh.key_pressed("E") -- X too, see controller.lua
         if act and press then if r.foe and not haul then act(r) else fadeTo(function() act(r) end) end end
         return act~=nil
     end
 
-    sms.spec=require("jobs")({note=note,gname=gname,flat=flat,pickPlace=pickPlace,aim=aim,start=start,prep=prep,stopRun=stopRun,failJob=failJob,payJob=payJob,
+    sms.spec=require("gang_jobs")({note=note,gname=gname,flat=flat,pickPlace=pickPlace,aim=aim,start=start,prep=prep,stopRun=stopRun,failJob=failJob,payJob=payJob,
         freeNow=freeNow,caught=caught,inVan=inVan,driving=driving,alive=alive,exists=exists,remove=remove,unpin=unpin,fadeTo=fadeTo,takeVan=takeVan,vanChase=vanChase,
         run=function() return run end,setRun=function(r) run=r end,fighting=function() return fight~=nil end,fading=function() return fade~=nil end,
         raiding=function() return raid~=nil end,police=function() return on.police end,
@@ -2372,7 +2375,7 @@ return function(c)
         for _,j in ipairs(sms.jobs) do if j[1]==kind then return j[2],j[3] end end
     end
     function sms.price(k,kind) return (kind=="rob" and "max " or "")..dollars(jobPay(k,kind)) end
-    -- The buyer of a heist car says what he pays and when: x.tell is when, on the game's clock (see heist.lua)
+    -- The buyer of a heist car says what he pays and when: x.tell is when, on the game's clock (see heist_money.lua)
     vh.every(2000,function()
         if #queue>0 or c.busy() then return end
         local now
@@ -2437,12 +2440,33 @@ return function(c)
         if #out==0 then out[1]={title="No messages yet",sub="Gangs text you here when they need you",go=function() end} end
         return out,{title="Messages",sub=on.texts and "Gangs text you with work" or "Job texts are switched off"}
     end
+    -- For the heist mods: who is there and how they feel, and a change of it
+    vh.exports.gang_list=function() local l={} for _,g in ipairs(gangs) do l[#l+1]={id=g[1],name=g[2],rep=rep(g[1])} end return l end
+    vh.exports.gang_mark=function(k,n)
+        if not byKey[k] or math.type(n)~="integer" or math.abs(n)>100 or c.busy() then return false end
+        local d=c.copy() setRep(d,k,n) return c.commit(d)~=false
+    end
+    -- The outfits for a heist, while car_heist looks for them. A friendly gang only
+    function sms.outfits(k)
+        local ok,m=pcall(vh.import,"car_heist") if not ok or not m or not m.outfit_deal then return end
+        local fine,deal=pcall(m.outfit_deal) if not fine or not deal or deal.price>0 and rep(k)<40 then return end -- a free test: any gang sells
+        return {title="Buy the heist outfits",sub="Pick them up at the lockup",right=deal.price>0 and dollars(deal.price) or "Free test",
+            ask={text="Buy the heist outfits?",detail=deal.price>0 and dollars(deal.price).." dirty, from your bag, wallet, then villa" or "Test: no money is taken",yes="Buy",calm=true},go=function()
+                local now=m.outfit_deal() if not now or now.price~=deal.price then return note("That changed. Look again.") end
+                if now.price>0 then
+                    local paid,why=vh.exports.heist_spend(now.price,"Heist outfits paid")
+                    if not paid then return note(why=="cash" and "You need "..dollars(now.price).." in dirty money." or "The stash is busy. Try again in a moment.") end
+                end
+                m.outfit_buy(k,gname(k)) c.close()
+            end}
+    end
     function G.rows(k)
         local out={}
         if k then
             local g=byKey[k]
             -- Money makes up for trouble, but trust has to be earned
             if rep(k)<30 then out[1]=payRow("Pay them off","+10 reputation",1000,function(d) setRep(d,k,10) sms.setPals(d,k,3) if g[3] then setRep(d,g[3],-3) end end,g[2]..": +10 reputation") end
+            out[#out+1]=sms.outfits(k)
             out[#out+1]={title="Request pickup",sub="Van for cash and backpack loot",right=pickup.fee(k).."%",page="pickup"}
             out[#out+1]={title="Request delivery",sub="Bring stash cash to your bag",right=pickup.fee(k).."%",page="delivery"}
             if not on.manual then

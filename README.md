@@ -2,8 +2,8 @@
 
 **Start with nothing and build a criminal business empire in GTA VI story mode.**
 
-Buy businesses that earn cash while you play. That cash is dirty: you have to pick it up and carry it to a safe
-house, and if you die or get arrested on the way, it's gone. Wash it through your bank to make it clean, take jobs
+Buy businesses that earn clean money while you play. Cash from crime is dirty: you have to carry it to a safe
+house, and if you die or get arrested on the way, it's gone. Launder it to make it clean, take jobs
 from the city's gangs, keep the police off your back, and work your way up from Nobody to Kingpin. Then start planning
 heists.
 
@@ -16,9 +16,17 @@ offline story mode only.
 
 ![A supercar in the showroom](pictures/heist-showroom.jpg)
 
-**Steal a supercar out of a showroom, your way.** Reach Kingpin, buy the Island Villa and walk up to the planning board inside. Pick the job, pay for the setup and get to work. The best cars can bring in around $330,000.
+Three big jobs, each with a quiet and a loud way. Reach Kingpin, buy the Island Villa and walk up to the planning board inside. Pick a job, pay for the setup and get to work.
 
-### Quiet: Just a Tow Job
+- **Every heist is made for one character.** Play it as Lucia or as Jason. The other one doesn't come along.
+- **One heist at a time.** The money lands in BuckMe 12 game hours later, and the next heist can start after 2 real hours.
+- **Using Modmee?** Take off your accessories before a heist, especially necklaces. They can clash with the heist outfits.
+
+### The car heist
+
+Steal a supercar out of a showroom. The best cars can bring in around $330,000.
+
+#### Quiet: Just a Tow Job
 
 ![The car on the back of the tow truck](pictures/heist-quiet.jpg)
 
@@ -29,7 +37,7 @@ Cut the cameras, pay off the receptionist and drive out with the car on the back
 - **Get the paperwork** and the guard at the gate lets you through for free
 - **Find a buyer** who pays more than the usual fence
 
-### Loud: Smash and Grab
+#### Loud: Smash and Grab
 
 ![Two pickups blocking the road](pictures/heist-loud.jpg)
 
@@ -40,9 +48,60 @@ Go in armed, set off the alarm and drive the car out through the glass. The more
 - **Pay off a gang** and fewer police come after you
 - **Help the buyer** out of trouble and they pay you more
 
-The first two setups are a must for each way. The others make the job easier or pay more. Setting it up costs $20,000 quiet or $15,000 loud in dirty cash. The money lands in BuckMe 12 game hours after the heist, and the next one can start after 2 real hours.
+The first two setups are a must for each way. The others make the job easier or pay more. Setting it up costs $20,000 quiet or $15,000 loud in dirty cash.
 
-**Next up: the cash truck and the bank job.**
+### The cash truck
+
+A bank truck full of money drives through town. Take it quiet, or take it loud. Pays about $150,000.
+
+![The black truck](pictures/heist-cashtruck.jpg)
+
+#### Quiet: Lunch Break
+
+Park a copy next to the real truck while the guards are eating, and drive off in theirs.
+
+- **Steal the black truck** and make it look like theirs
+- **Tail the bank truck** to find out where they have lunch
+- **Steal the keys** so you don't have to break the lock
+- **Kill the tracker** so the police can't follow you
+
+#### Loud: Roadside Pickup
+
+Stop the truck on the road, deal with the guards and blow the doors.
+
+- **Get the outfits** from a gang's lockup
+- **Get the explosives** and drive them home carefully
+- **Stash a getaway car** at the villa, ready for the heist
+- **Pay off a cop** and fewer police come after you
+
+The first two setups are a must for each way. Setting it up costs $20,000 quiet or $15,000 loud in dirty cash.
+
+### The bank job
+
+The biggest heist so far: the vault of the Lombank downtown. Go in after hours with a drill, or walk in at closing time and blow the door. Pays about $300,000 quiet or $250,000 loud.
+
+![The vault](pictures/heist-bank.jpg)
+
+#### Quiet: After Hours
+
+Slip past the guards, put the drill on the vault and keep it running until the door opens.
+
+- **Scout the bank** to find your way in
+- **Get the drill** for the vault door
+- **Upgrade the drill** with a mechanic, so the door opens faster
+- **Change the shift list** and fewer guards turn up for work
+- **Stash a getaway car** at the villa, ready for the heist
+
+#### Loud: Closing Time
+
+Blow the vault, fill your bag and get away from the police.
+
+- **Scout the bank** to find your way in
+- **Get the explosives** and drive them home carefully
+- **Get the heavy gear**: body armor and a helmet
+- **Stash a getaway car** at the villa, ready for the heist
+
+The first two setups are a must for each way. Setting it up costs $30,000 quiet or $25,000 loud in dirty cash.
 
 ## Gang pickups and deliveries
 
@@ -64,11 +123,12 @@ Open **Sunset Holdings → Gangs**, pick a gang and request a van. Meet it withi
 every minute, up to what their safe holds. Upgrade them to earn more, hold more or get raided less, and keep them
 supplied or they slow down.
 
-**Carry it, hide it, lose it.** Money from your businesses is dirty cash. You carry it in your bag (shown on screen
+**Carry it, hide it, lose it.** Money from crime is dirty cash. You carry it in your bag (shown on screen
 as CARRYING), and you keep it safe in stash houses you buy. Get killed or arrested and the bag is gone. Get
 robbed and you get a few minutes to chase the gang down and take it back.
 
-**Make it clean.** Launder dirty cash at your properties and it lands in your BuckMe bank account. Clean money pays
+**Make it clean.** What your businesses earn is clean and goes to BuckMe, also from your phone. Dirty cash has to be
+laundered: pick a stash, an amount and a business, and it lands in BuckMe later, minus the costs. Clean money pays
 for new businesses, homes, extra property slots and supplies, and you can buy places straight from your phone.
 Crime still needs cash in hand: upgrades, stash garages and bribes are paid with dirty money.
 
@@ -106,6 +166,30 @@ help you defend it.
 
 **Goals** lead you through it all, from your first business to running the city, with a cash reward for each.
 
+## To do
+
+What I'd like to add or fix next. These are plans, not promises, and there are no dates.
+
+**Heists and jobs**
+
+- [ ] Art theft: a quiet heist where you sneak into a rich house at night and get a painting out undamaged
+- [ ] Pick your buyer: one is close and pays less, another pays more but is across the city
+- [ ] Small scores: short jobs to do while you wait for the next heist
+- [ ] More places to plan heists: other villas, mansions and apartments you can own
+
+**Businesses**
+
+- [ ] Businesses that each play differently, with their own small missions
+- [ ] Upgrades you can see
+- [ ] Drug labs: places you can buy, walk around in and run from the app
+
+**Fixes**
+
+- [ ] Cars getting stuck in heavy traffic
+- [ ] The right button names for PlayStation controllers
+
+Got an idea or found a bug? Open an issue here.
+
 ## Install
 
 1. Make a manual save in the game. The mod changes the money in your save.
@@ -132,7 +216,10 @@ To remove it, run **Uninstall.cmd**. Everything it replaced is kept in "Dirty Mo
 | B | Drop your bag into a stash |
 | L | Turn backpack loot into stash cash |
 | Hold U | Stop a heist mission (finished setups are kept) |
+| Alt+R | Bank job: back to the checkpoint, once you have reached it |
 | F4 | ViceMenu > Lua mods > Dirty Money, for tools |
+
+**Playing with a controller?** The prompts show the right buttons once you use one. Hold both sticks in to stop a heist mission, and hold LB and RB to go back to the checkpoint. Typing a name still needs the keyboard.
 
 Switch off god mode and never wanted in ViceMenu, or nothing can touch you.
 
@@ -146,6 +233,7 @@ To turn off checks, set check=0 under [updates] in mods/ViceHook.ini and restart
 
 ## If something goes wrong
 
+- **The game freezes on the loading screen, or there's no phone app**: a custom radio plugin might break the game. If you use one, take it out and try again.
 - **"Stash locked"**: ViceMenu > Lua mods > Dirty Money > Tools > Fix unfinished transfer.
 - **The mod doesn't show up**: open an issue here with `mods\ViceHook.log` from the VODKA folder. It lists your
   inventory items, so look through it before you post it.
@@ -156,16 +244,15 @@ Everything in the zip that the mod adds is here:
 
 - [`scripts`](scripts): the game scripts
 - [`phone`](phone): the Sunset Holdings phone app for VISE
-- [`plugins`](plugins): the six game plugins, with how to rebuild them and their checksums
+- [`plugins`](plugins): the seven game plugins, with how to rebuild them and their checksums
 - [`installer`](installer): Install.cmd, Uninstall.cmd and the optional VISE installer
 
-The zip also has ViceHook and ViceMenu 0.26.0 (see Credits).
+The zip also has ViceHook and ViceMenu 0.31.0 (see Credits).
 
 ## Credits
 
-- ViceHook and ViceMenu 0.26.0 by Ethan Aldrich ([github.com/0x000NULL/vicehook](https://github.com/0x000NULL/vicehook)),
-  MIT licence. The ViceHook.dll in the zip has one byte changed so it starts with VODKA; it is not the official file,
-  so don't report problems with it to its author.
+- ViceHook and ViceMenu 0.31.0 by Ethan Aldrich ([github.com/0x000NULL/vicehook](https://github.com/0x000NULL/vicehook)),
+  MIT licence.
 - The way the app is drawn on the phone follows an idea from PandaMart. No PandaMart code or files are included.
 - VISE by letilav0 ([github.com/letilav0/VISE](https://github.com/letilav0/VISE)) is not included. The optional installer
   downloads it from VISE's own release.

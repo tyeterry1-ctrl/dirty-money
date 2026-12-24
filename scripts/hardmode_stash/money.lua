@@ -1,3 +1,4 @@
+local UI=require("hud")
 -- Bag payments, money reset, and repair of transfers that were cut off.
 -- Every change is written to save.json as a pending record before the game is touched.
 return function(c)
@@ -295,14 +296,14 @@ return function(c)
     end
     local function doReset(m,career)
         local d=c.copy()
-        for _,p in ipairs(d.properties) do p.balance,p.wash=0,nil end
+        for _,p in ipairs(d.properties) do p.balance,p.wash,p.washes=0,nil,nil end
         d.clean,d.payouts=nil,nil
         d.lootCredit,d.carry,d.held,d.resetCount=0,0,0,d.resetCount+1
         if career then
             local ok=pcall(vh.write_file,"save.before-career.json",vh.json.encode(c.copy()))
             if not ok then return note("Your old stash could not be backed up. Nothing was changed.") end
             d.properties,d.visited,d.totalEarned,d.slots,d.career=vh.json.decode("[]"),{},0,2,true
-            d.world,d.goals=nil,nil
+            d.world,d.goals,d.heists=nil,nil,nil
         end
         local id=nextId()
         if not begin(d,"moneyReset",{id=id,before=m,savings=savingsOn}) then return end
@@ -355,8 +356,10 @@ return function(c)
             if not sent then settle(strip(c.copy())) note("BuckMe could not be reached. Nothing was bought.") end
         end)
     end
-    -- Laundering: a business turns stored cash into BuckMe money, in game time. The state keeps it in p.wash.
+    -- Laundering: a business turns cash from a stash into BuckMe money, in game time. Its batches are in p.washes.
+    -- What a business earned itself is clean already and is never laundered.
     -- d.clean is how much of BuckMe is clean. The sweep above leaves that much alone.
+    local BATCHES,LEAST=3,1000
     local DAY=86400
     local function clock()
         local ok,t=pcall(c.native,"CLOCK::VI_GET_CLOCK_EPOCH_SECONDS")
@@ -369,48 +372,75 @@ return function(c)
         if change then vh.store.set("washHours",({[24]=12,[12]=6,[6]=24})[washHours()]) end
         return washTimes[washHours()]
     end
-    local function washPay(n) return n-n//10 end
+    -- Somebody drives the cash from the stash to the business: 5 percent, at least $50. The business keeps 10 percent.
+    local function moveCost(n) return math.max(50,n//20) end
+    local function washPay(n) return n-n//10-moveCost(n) end
     local function washLimit(p) return math.max(5000,p.paid or 0) end
+    local function wait(left) return left==0 and "Now" or left<3600 and math.ceil(left/60).." min" or math.ceil(left/3600).." h" end
+    local function shop(d,id) for i,x in ipairs(d.properties) do if x.id==id and x.paid and c.business(x) then return x,i end end end
     function E.washRows(i)
         local p=c.get().properties[i]
         local now=clock()
         if not p or not p.paid or not now then return {} end
-        if p.wash then
-            local left=math.min(DAY,math.max(0,p.wash.ready-now))
-            return {{title="Laundering "..dollars(p.wash.amount),sub=dollars(p.wash.pay).." goes to BuckMe when done",
-                right=left==0 and "Now" or left<3600 and math.ceil(left/60).." min" or math.ceil(left/3600).." h",go=function() end}}
-        end
-        local total=0
-        for _,x in ipairs(c.get().properties) do total=total+x.balance end
-        local most=math.min(washLimit(p),total)
-        if most<1000 then return {{title="Launder cash",sub="Store at least $1,000 first",right="Up to "..dollars(washLimit(p)),go=function() end}} end
         local out={}
-        for k,n in ipairs({most,most//2}) do
-            if k==1 or n>=1000 then
-                out[k]={title="Launder "..dollars(n),sub=dollars(washPay(n)).." to BuckMe, takes "..washTimes[washHours()],right=">",
-                    ask={text="Launder "..dollars(n).."?",detail="Uses the cash in all your places",yes="Launder",calm=true},
-                    go=function() E.wash(p.id,n) end}
-            end
+        for _,w in ipairs(p.washes or {}) do
+            out[#out+1]={title="Laundering "..dollars(w.amount),sub=dollars(w.pay).." goes to BuckMe when done",right=wait(math.min(DAY,math.max(0,w.ready-now))),go=function() end}
         end
+        if #out>=BATCHES then return out end
+        if #E.washFrom(p.id)==0 then out[#out+1]={title="Launder cash",sub="Store at least "..dollars(LEAST).." in a stash first",right="Up to "..dollars(washLimit(p)),go=function() end}
+        else out[#out+1]={title=#out==0 and "Launder cash" or "Launder more cash",sub="Pick a stash, then how much",right="Up to "..dollars(washLimit(p)),page="washfrom"} end
         return out
     end
-    function E.wash(id,n)
+    -- The stashes a business can launder from, fullest first
+    function E.washFrom(id)
+        local out={}
+        local d=c.get()
+        if not shop(d,id) then return out end
+        for i,x in ipairs(d.properties) do if not c.business(x) and x.balance>=LEAST then out[#out+1]={id=x.id,name=c.name(i),balance=x.balance} end end
+        table.sort(out,function(a,b) if a.balance~=b.balance then return a.balance>b.balance end return a.id<b.id end)
+        return out
+    end
+    -- What can be laundered from that stash: name, least, most, time, pay(n). Nil when it can't be done now
+    function E.washDeal(id,from)
+        local p=shop(c.get(),id)
+        if not p or #(p.washes or {})>=BATCHES or not clock() then return end
+        for _,x in ipairs(E.washFrom(id)) do if x.id==from then
+            return {name=x.name,least=LEAST,most=math.min(washLimit(p),x.balance),time=washTimes[washHours()],pay=washPay,move=moveCost}
+        end end
+    end
+    function E.wash(id,from,n)
         if c.locked() or c.flight() or E.active() then return note("The stash is busy. Try again in a moment.") end
         local now=clock()
         if not now then return note("The game's clock could not be read.") end
+        local deal=E.washDeal(id,from)
+        if not deal or not whole(n) or n<deal.least or n>deal.most then return note("That can't be laundered here now.") end
         local d=c.copy()
-        local p,at
-        for i,x in ipairs(d.properties) do if x.id==id then p,at=x,i end end
-        if not p or not p.paid or p.wash or not whole(n) or n<1 or n>washLimit(p) then return note("That can't be laundered here now.") end
-        -- The business's own cash goes first, then stash houses, then the rest
-        local need=n
-        local function take(test) for _,x in ipairs(d.properties) do if need>0 and test(x) then local k=math.min(need,x.balance) x.balance,need=x.balance-k,need-k end end end
-        take(function(x) return x==p end)
-        take(function(x) return x.garage end)
-        take(function() return true end)
-        if need>0 then return note("You don't have that much stored.") end
-        p.wash={amount=n,pay=washPay(n),ready=now+washHours()*3600}
-        if c.commit(d) then c.success("Laundering "..dollars(n).." at "..c.name(at)..". "..dollars(p.wash.pay).." goes to BuckMe in "..washTimes[washHours()].." of game time.") end
+        local p,at=shop(d,id)
+        for _,x in ipairs(d.properties) do if x.id==from then x.balance=x.balance-n end end
+        p.washes=p.washes or {}
+        p.washes[#p.washes+1]={amount=n,pay=washPay(n),ready=now+washHours()*3600}
+        if c.commit(d) then c.success("Laundering "..dollars(n).." at "..c.name(at)..". "..dollars(washPay(n)).." goes to BuckMe in "..washTimes[washHours()].." of game time.") return true end
+    end
+    function E.banks() return money end
+    -- Clean money to BuckMe right now. take(d) removes it from the copy and says how much. other(): BuckMe can't be read.
+    function E.collect(i,take,other)
+        if c.locked() or c.flight() or E.active() or reading then return note("The stash is busy. Try again in a moment.") end
+        if c.native("PLAYER::IS_PLAYER_ONLINE") then return note("Offline story mode only.") end
+        readMoney(function(m)
+            if not m then return other() end
+            if c.locked() or c.flight() or E.active() then return end
+            local d=c.copy()
+            local n=take(d)
+            if not n then return end
+            d.clean=math.min(d.clean or 0,m[2])+n
+            local req=nextId()
+            if not begin(d,"moneyReset",{id=req,before=m,deposit=n}) then return end
+            c.flight({id=req,kind="launder",nextData=d,amount=n,name=c.name(i),collect=true})
+            later(req,60000)
+            local ok,sent=pcall(vh.emit,"hardmode:deposit:request",{req,m[1],m[2],m[3],n})
+            if not ok then return uncertain() end
+            if not sent then settle(strip(c.copy())) note("BuckMe could not be reached. The money is still there.") end
+        end)
     end
     -- Heist money on its way, shown at the villa
     function E.payoutRows()
@@ -425,20 +455,20 @@ return function(c)
     local washWait,washTold=0,false
     function E.washTick()
         if vh.ticks()<washWait or not money or c.locked() or c.flight() or E.active() or reading then return end
-        local now,id
-        for _,p in ipairs(c.get().properties) do
-            if p.wash and not id then
+        local now,id,batch
+        for _,p in ipairs(c.get().properties) do for k,w in ipairs(p.washes or {}) do
+            if not id then
                 now=now or clock()
                 if not now then return end
-                if p.wash.ready-now>DAY then -- the game's clock was set back: never longer than a day
+                if w.ready-now>DAY then -- the game's clock was set back: never longer than a day
                     local d=c.copy()
-                    for _,x in ipairs(d.properties) do if x.id==p.id then x.wash.ready=now+DAY end end
+                    for _,x in ipairs(d.properties) do for _,y in ipairs(x.washes or {}) do y.ready=math.min(y.ready,now+DAY) end end
                     c.commit(d)
                     return
                 end
-                if now>=p.wash.ready then id=p.id end
+                if now>=w.ready then id,batch=p.id,k end
             end
-        end
+        end end
         local heist -- the first heist payout that is due, when no laundering is
         for k,x in ipairs(c.get().payouts or {}) do
             if not id and not heist then
@@ -469,9 +499,11 @@ return function(c)
                 table.remove(d.payouts,heist)
                 if not d.payouts[1] then d.payouts=nil end
             else
-                if not p or not p.wash then return end
-                n,name=p.wash.pay,c.name(at)
-                p.wash=nil
+                local w=p and p.washes and p.washes[batch]
+                if not w or w.ready>now then return end
+                n,name=w.pay,c.name(at)
+                table.remove(p.washes,batch)
+                if not p.washes[1] then p.washes=nil end
             end
             d.clean=math.min(d.clean or 0,m[2])+n
             local req=nextId()
@@ -487,7 +519,9 @@ return function(c)
         local f=c.flight()
         if f and f.kind=="launder" and type(v)=="table" and v[1]==f.id then
             if v[2]==1 then
-                if settle(f.nextData) then washTold=false c.success(f.heist and dollars(f.amount).." from "..f.name.." is in your BuckMe." or dollars(f.amount).." laundered at "..f.name.." into BuckMe.") end
+                if settle(f.nextData) then washTold=false c.success(f.collect and "Collected "..dollars(f.amount).." from "..f.name.." into your BuckMe." or f.heist and dollars(f.amount).." from "..f.name.." is in your BuckMe." or dollars(f.amount).." laundered at "..f.name.." into BuckMe.") end
+            elseif v[2]==0 and f.collect then
+                if settle(strip(c.copy())) then note("BuckMe didn't take it. The money is still at "..f.name..".") end
             elseif v[2]==0 then
                 washWait=vh.ticks()+120000
                 if settle(strip(c.copy())) and not washTold then washTold=true note("BuckMe hasn't taken "..dollars(f.amount).." yet. Retrying.") end
@@ -521,9 +555,9 @@ return function(c)
 
     -- Drawing ------------------------------------------------------------------
     local function box(title,text,colour)
-        vh.draw.rect(0.22,0.80,0.56,0.093,0x101A21ED)
-        vh.draw.text(title,0.23,0.811,0.020,colour or 0xFFD05AFF)
-        vh.draw.text(text,0.23,0.849,0.019,0xFFFFFFFF)
+        UI.box(0.22,0.80,0.56,0.093,0x101A21ED)
+        UI.title(title,0.23,0.811,0.020,colour or 0xFFD05AFF)
+        UI.text(text,0.23,0.849,0.019,0xFFFFFFFF)
     end
     function E.frame(pos,ped)
         if ask then

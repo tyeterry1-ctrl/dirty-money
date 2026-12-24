@@ -280,7 +280,7 @@ return function(h)
     local ray
     local function blocked(s,face)
         if not ray then
-            local b=vh.buffer(160) local base=tonumber(tostring(b):match("(%x+)%s*$"),16)+8
+            local b=vh.buffer(160) local base=(function(p) return p and (b.set_entity and ((p+31)&~15)-8 or p) end)(tonumber(tostring(b):match("(%x+)%s*$"),16))+8
             ray={b=b,at=(base+15)&~15} ray.off=ray.at-base
         end
         local ax,ay=-math.sin(face),math.cos(face)
@@ -541,7 +541,7 @@ return function(h)
     local function water(x,y)
         if not buf then
             buf=vh.buffer(48)
-            base=tonumber(tostring(buf):match("(%x+)%s*$"),16)
+            base=(function(p) return p and (buf.set_entity and ((p+31)&~15)-8 or p) end)(tonumber(tostring(buf):match("(%x+)%s*$"),16))
             spotAt=(base+8+15)&~15
         end
         if native("WATER::GET_WATER_HEIGHT",{x=x,y=y,z=30.0},spotAt)~=true then return nil end
@@ -658,7 +658,7 @@ return function(h)
                     if h.inVan(me(),boat) then break end
                 end
                 vh.log("Boat run: boat there, player inside: "..tostring(h.inVan(me(),boat)))
-                if h.run()~=r then return end
+                if h.run()~=r then return pcall(h.remove,boat,h.inVan(me(),boat) and "ENTITY::SET_VEHICLE_AS_NO_LONGER_NEEDED" or nil) end
                 if h.inVan(me(),boat) then
                     native("VEHICLE::SET_VEHICLE_ENGINE_ON",boat,true,true,false)
                     r.van,r.taken,r.i=boat,true,1

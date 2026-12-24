@@ -1,3 +1,4 @@
+require("controller") -- first: prompts for the controller
 -- The planning board of Dirty Money: a real board in the world, the camera moves up to it, and notes lie exactly on it.
 -- E near the board opens it. Left and right pick, Enter chooses or pays, Backspace goes back. Changes nothing that is saved,
 -- and the quiet car heist costs real dirty money, taken by Dirty Money itself.
@@ -7,12 +8,13 @@ local native=vh.native
 local function me() return native("PLAYER::PLAYER_PED_ID") end
 local function at(e) return native("ENTITY::GET_ENTITY_COORDS",e,true) end
 local buf=vh.buffer(64)
-local base=(tonumber((tostring(buf):match("(%x+)%s*$") or "0"),16) or 0)+8
+local base=((function(p) return p and (buf.set_entity and ((p+31)&~15)-8 or p) end)(tonumber((tostring(buf):match("(%x+)%s*$") or "0"),16)) or 0)+8
 local A=(base+15)&~15 -- the game wants addresses on 16 bytes
 local function f(off) return buf:f32(A-base+off) end
+local function before(h,i) local f=h.first and h.first[i] return f and not h.done[i] and not h.done[f[1]] and f[2] or nil end -- what has to be done before this setup
 local tex={}
-local file={cars="showroom",quiet="towjob",loud="barrier",photo="cashtruck",vault="bank"} -- the others are named as they are
-for _,n in ipairs({"note1","note2","sticky","cars","quiet","loud","map","done","vault","photo","tag","paid","must","tick","truck","outfits","papers","buyer","spray","block","gang","guard"}) do
+local file={cars="showroom",quiet="towjob",loud="barrier",photo="cashtruck",vault="lombank",tquiet="ct_quiet",tloud="ct_blown",yard="ct_black",tail="ct_tail",keys="ct_keys",tracker="ct_tracker",suits="ct_outfits",bombs="ct_charges",ride="ct_car",cop="ct_officer",bquiet="bk_closed",bloud="bk_swat",scout="bk_scout",drill="bk_drill",tune="bk_tune",shift="bk_shift",gear="bk_gear",blast="bk_blast",dash="bk_dash"} -- the others are named as they are
+for _,n in ipairs({"note1","note2","sticky","cars","quiet","loud","map","done","vault","photo","tag","paid","must","needdrill","tick","truck","outfits","papers","buyer","spray","block","gang","guard","tquiet","tloud","yard","tail","keys","tracker","suits","bombs","ride","cop","bquiet","bloud","scout","drill","tune","shift","gear","blast","dash"}) do
     local id,why=vh.texture((file[n] or n)..".png") tex[n]=id
     if not id then vh.log("Heist board: no picture "..n.." "..tostring(why)) end
 end
@@ -51,7 +53,7 @@ function B.close()
         pcall(native,"CAM::DESTROY_CAM",cam,false)
     end
     cam,view,page=nil,nil,nil
-    if B.hid then pcall(native,"ENTITY::SET_ENTITY_VISIBLE",me(),true) B.hid=nil end
+    if B.hid then pcall(native,"ENTITY::SET_ENTITY_VISIBLE",me(),true) pcall(native,"ENTITY::FREEZE_ENTITY_POSITION",me(),false) B.hid=nil end
 end
 -- Puts the board in front of the player, facing them. ok: the size the game gives for it is logged
 local function put()
@@ -164,32 +166,41 @@ B.w,B.h,B.cu,B.cv,B.skin=2.32,1.42,0,1.47,0.02
 local INK,RED,BLUE=0x2A2622,0xA3201C,0x1F3F8F
 -- Where the pin is, from the middle of the picture, in picture widths
 local pins={map={0.007,0.3317},cars={-0.009,0.3247},quiet={0.008,0.3247},loud={-0.009,0.3247},vault={0.007,0.3247},photo={-0.009,0.3247},note1={-0.0123,0.32},note2={0.010,0.32}}
-local snaps={truck=-2.0,outfits=1.6,papers=-1.2,buyer=1.9,spray=-1.8,block=1.4,gang=-1.3,guard=1.7} -- the photo of each setup, and its tilt in degrees
+local snaps={truck=-2.0,outfits=1.6,papers=-1.2,buyer=1.9,spray=-1.8,block=1.4,gang=-1.3,guard=1.7,tquiet=-1.6,tloud=1.5,yard=-2.0,tail=1.6,keys=-1.2,tracker=1.8,suits=-1.7,bombs=1.4,ride=-1.4,cop=1.6,bquiet=-1.6,bloud=1.5,scout=1.6,drill=1.8,tune=-1.5,shift=-1.7,gear=-1.7,blast=1.4,dash=-1.4} -- the photo of each setup, and its tilt in degrees
 for k,d in pairs(snaps) do pins[k]={math.sin(math.rad(d))*0.3249,math.cos(math.rad(d))*0.3249} end
 -- says: what a setup changes, without it and with it
 B.heists={
-    {pic="cars",name="THE CAR HEIST",cost=20000,take=330000,open=true,ways={
+    {pic="cars",name="THE CAR HEIST",job="cars",cost=20000,take=330000,open=true,ways={
         -- must: how many of the first setups it can't be done without
         {key="quiet",pic="quiet",name="QUIET",title="JUST A TOW JOB",cost=20000,take=200000,must=2,setups={"STEAL A|TOW TRUCK","GET THE|OUTFITS","GET THE|PAPERWORK","FIND|A BUYER"},done={},ids={"truck","outfits","papers","buyer"},
             says={{2,"outfits: no","outfits: yes"},{3,"gate: pay","gate: papers"},{4,"buyer: no","buyer: found"}}},
         -- redo: setups that can be done again, to pick another place
         {key="loud",pic="loud",name="LOUD",title="SMASH AND GRAB",cost=15000,take=140000,must=2,setups={"SET UP THE|PAY N SPRAY","BLOCK|THE ROADS","PAY OFF|A GANG","HELP|THE BUYER"},done={},ids={"spray","block","gang","guard"},redo={spray=true,block=true},
             says={{2,"roads: open","roads: shut"},{3,"cops: lots","cops: fewer"},{4,"buyer: in trouble","buyer: pays more"}}}}},
-    {pic="photo",name="THE CASH TRUCK",cost=10000,take=60000,setups={"SCOUT|THE ROUTE","GET|A ROADBLOCK","GET THE|EXPLOSIVES","PAY OFF|A COP"},done={},
-        says={{1,"guards: many","guards: few"},{3,"doors: slow","doors: quick"},{4,"police: early","police: late"}}},
-    {pic="vault",name="THE BANK JOB",cost=15000,take=90000,setups={"SCOUT|THE BANK","GET THE|DRILL","STEAL A|FAST CAR","CUT THE|ALARM"},done={},
-        says={{1,"guards: many","guards: few"},{2,"vault: slow","vault: quick"},{4,"police: early","police: late"}}}}
--- Both ways are real: the car heist mod says what is done, and starts what is picked here
-local ways=B.heists[1].ways
+    {pic="photo",name="THE CASH TRUCK",job="truck",cost=20000,take=160000,open=true,ways={
+        {key="quiet",pic="tquiet",name="QUIET",title="LUNCH BREAK",cost=20000,take=150000,must=2,setups={"STEAL THE|BLACK TRUCK","TAIL THE|BANK TRUCK","STEAL|THE KEYS","KILL THE|TRACKER"},done={},ids={"yard","tail","keys","tracker"},
+            says={{2,"lunch stop: ?","lunch stop: known"},{3,"lock: break it","lock: got keys"},{4,"tracker: on","tracker: off"}}},
+        {key="loud",pic="tloud",name="LOUD",title="ROADSIDE PICKUP",cost=15000,take=150000,must=2,setups={"GET THE|OUTFITS","GET THE|EXPLOSIVES","STASH A|GETAWAY CAR","PAY OFF|A COP"},done={},ids={"suits","bombs","ride","cop"},
+            says={{2,"doors: shut","doors: blown"},{3,"getaway: none","getaway: ready"},{4,"cops: lots","cops: fewer"}}}}},
+    -- open: comes from the car heist mod (J.bank_open), see heist:state
+    {pic="vault",name="THE BANK JOB",job="bank",cost=25000,take=335000,open=false,ways={
+        {key="quiet",pic="bquiet",name="QUIET",title="AFTER HOURS",cost=30000,take=300000,must=2,setups={"SCOUT|THE BANK","GET THE|DRILL","UPGRADE|THE DRILL","CHANGE THE|SHIFT LIST","STASH A|GETAWAY CAR"},done={},ids={"scout","drill","tune","shift","dash"},first={[3]={2,"Get the drill first"}}, -- the upgrade needs the drill
+           
+            says={{3,"drill: slow","drill: fast"},{4,"guards: more","guards: fewer"},{5,"getaway: none","getaway: ready"}}},
+        {key="loud",pic="bloud",name="LOUD",title="CLOSING TIME",cost=25000,take=250000,must=2,setups={"SCOUT|THE BANK","GET THE|EXPLOSIVES","GET THE|HEAVY GEAR","STASH A|GETAWAY CAR"},done={},ids={"scout","blast","gear","dash"},
+            says={{2,"vault: shut","vault: blow it"},{3,"armor: none","armor: yes"},{4,"getaway: none","getaway: ready"}}}}}}
+-- The car heist mod says what is done, and starts what is picked here. job: which heist; without one it is the car heist
+local ways={} for _,b in ipairs(B.heists) do for _,h in ipairs(b.ways or {}) do h.job,h.of=b.job,b ways[#ways+1]=h end end
 local fill
 vh.on("heist:state",function(_,v)
     if type(v)~="table" then return end
+    B.heists[3].open=v.bank==true
     for _,h in ipairs(ways) do
-        local on=(v.way or "quiet")==h.key
+        local on=(v.job or "cars")==h.job and (v.way or "quiet")==h.key
         h.running=on and v.running~="" and v.running or nil
         for i,id in ipairs(h.ids) do h.done[i]=on and v[id]==true or nil end
     end
-    if cards and page=="plan" then fill() end
+    if cards and page and page~="way" then fill() end -- no page: the board is closed
 end)
 -- Dirty Money knows the cash and whether it is paid. nil when it is not there
 local function bank() local ok,m=pcall(vh.import,"hardmode_stash") return ok and m and m.heist_state and m or nil end
@@ -197,11 +208,12 @@ local function left() local m=math.ceil((B.wait or 0)/60) return m>=60 and (m//6
 local function money_now()
     local b=bank() local ok,s if b then ok,s=pcall(b.heist_state) end
     s=ok and type(s)=="table" and s or {cash=0,busy=true,none=true}
-    local was=tostring(B.heists[1].paid)..tostring(B.cash)..left()
+    local function now() local t=tostring(B.cash)..left() for _,b in ipairs(B.heists) do t=t..tostring(b.paid) end return t end
+    local was=now()
     B.wait=math.type(s.wait)=="integer" and s.wait or 0
-    B.cash,B.busy,B.none,B.mine=s.cash or 0,s.busy,s.none,s.villa==true B.heists[1].paid=nil
-    for _,h in ipairs(ways) do h.paid=s.paid and (s.way or "quiet")==h.key or nil if h.paid then B.heists[1].paid=h end end
-    return was~=tostring(B.heists[1].paid)..tostring(B.cash)..left()
+    B.cash,B.busy,B.none,B.mine=s.cash or 0,s.busy,s.none,s.villa==true for _,b in ipairs(B.heists) do b.paid=nil end
+    for _,h in ipairs(ways) do h.paid=s.paid and (s.job or "cars")==h.job and (s.way or "quiet")==h.key or nil if h.paid then h.of.paid=h end end
+    return was~=now()
 end
 vh.every(400,function() if view and money_now() and cards then fill() end end)
 vh.emit("heist:ask",{})
@@ -209,6 +221,7 @@ local function money(n) return "$"..tostring(n):reverse():gsub("(%d%d%d)","%1,")
 local function count(t) local n=0 for _ in pairs(t) do n=n+1 end return n end
 local plan -- what the plan page is about: one way of doing the chosen heist
 local function ready(h) for i=1,h.must or 0 do if not h.done[i] then return false end end return true end
+local function other() for _,b in ipairs(B.heists) do if b.paid and b~=chosen then return b end end end -- one heist at a time
 local strings -- {from, to, under}: under the pictures or over them
 function fill()
     local c={}
@@ -224,8 +237,8 @@ function fill()
     elseif page=="way" then
         for i,h in ipairs(chosen.ways) do
             local x=(i-1.5)*1.02
-            c[#c+1]={pic=h.pic,x=x,y=0.155,w=0.80,text={{h.name,0.222,0.062}},pick=i}
-            c[#c+1]={pic="tag",x=x+0.01,y=-0.46,w=0.66,text={{"SETUP "..money(h.cost),-0.040,0.062},{"PAYS ABOUT "..money(h.take),0.044,0.042}},pick=i}
+            c[#c+1]={pic=h.pic,x=x,y=0.155,w=0.80,text={{h.name,0.222,0.062}},off=h.soon,pick=i}
+            c[#c+1]={pic="tag",x=x+0.01,y=-0.46,w=0.66,text=h.soon and {{"COMING SOON",0,0.060}} or {{"SETUP "..money(h.cost),-0.040,0.062},{"PAYS ABOUT "..money(h.take),0.044,0.042}},pick=i}
         end
         strings={}
         B.title={"QUIET OR LOUD?",-1.08,0.605,0.105,BLUE}
@@ -235,20 +248,22 @@ function fill()
         c[2]={pic=chosen.pic,x=0,y=0.185,w=0.71,text={{chosen.name,0.196,0.050}}}
         local n=count(h.done)
         local function said(i) local t=h.says[i] return {t[h.done[t[1]] and 3 or 2],-0.092+i*0.066,0.050} end
-        c[3]={pic="sticky",x=0.755,y=0.195,w=0.54,pick=1,text=h.paid and sure and {{"CANCEL IT?",-0.115,0.056},{"LOSE "..money(h.cost),-0.030,0.060,RED},{"and every setup",0.045,0.046},{"X again to cancel",0.105,0.046,RED}} or h.paid and {{n.." OF 4 DONE",-0.108,0.052},said(1),said(2),said(3)}
+        c[3]={pic="sticky",x=0.755,y=0.195,w=0.54,pick=1,text=h.paid and sure and {{"CANCEL IT?",-0.115,0.056},{"LOSE "..money(h.cost),-0.030,0.060,RED},{"and every setup",0.045,0.046},{"press again to cancel",0.105,0.046,RED}} or h.paid and {{n.." OF "..#h.setups.." DONE",-0.108,0.052},said(1),said(2),said(3)}
+            or other() and {{"ONE AT A TIME",-0.115,0.052},{"finish the other",-0.020,0.050},{"heist first",0.045,0.050}}
             or B.wait>0 and {{"COOLDOWN",-0.115,0.052},{left(),-0.028,0.088,RED},{"lay low for now",0.075,0.046}}
-            or {{"SETUP COST",-0.115,0.052},{money(h.cost),-0.028,0.088,RED},{sure and "enter again to pay" or "in dirty cash",0.075,0.046}},stamp=h.paid and not sure and {"paid",0.10,-0.185,0.22} or nil}
+            or {{"SETUP COST",-0.115,0.052},{money(h.cost),-0.028,0.088,RED},{sure and "press again to pay" or "in dirty cash",0.075,0.046}},stamp=h.paid and not sure and {"paid",0.10,-0.185,0.22} or nil}
+        local tight=#h.setups>4 local k,step=tight and 0.8 or 1,tight and 0.43 or 0.54 -- five of them: smaller and closer
         for i,t in ipairs(h.setups) do
-            local a,b=t:match("(.*)|(.*)") local id=h.ids and h.ids[i] local x,y=-0.81+(i-1)*0.54,-0.42-(i%2)*0.01
+            local a,b=t:match("(.*)|(.*)") local id=h.ids and h.ids[i] local x,y=(i-(#h.setups+1)/2)*step,-0.42-(i%2)*0.01
             local must=i<=(h.must or 0) and not h.done[i]
             if id and snaps[id] then -- its name on the white edge
                 local name=a.." "..b
-                c[3+i]={pic=id,x=x,y=y,w=0.585,text={{name,0.166,0.044}},stamp=h.done[i] and {"tick",0.165,-0.105,0.13} or must and {"must",-0.135,-0.135,0.19} or nil,pick=1+i,off=not h.paid}
+                c[3+i]={pic=id,x=x,y=y,w=0.585*k,text={{name,0.166*k,0.044*k}},stamp=h.done[i] and {"tick",0.165*k,-0.105*k,0.13*k} or must and {"must",-0.135*k,-0.135*k,0.19*k} or before(h,i) and {"needdrill",-0.090*k,-0.135*k,0.28*k} or nil,pick=1+i,off=not h.paid}
             else
-                c[3+i]={pic=i%2==1 and "note1" or "note2",x=x,y=y,w=0.47,text={{a,-0.046,0.049},{b,0.012,0.049},must and {"must do",0.076,0.038,RED} or nil},stamp=h.done[i] and {"done",-0.02,0.077,0.19},pick=1+i,off=not h.paid}
+                c[3+i]={pic=i%2==1 and "note1" or "note2",x=x,y=y,w=0.47*k,text={{a,-0.046*k,0.049*k},{b,0.012*k,0.049*k},must and {"must do",0.076*k,0.038*k,RED} or nil},stamp=h.done[i] and {"done",-0.02*k,0.077*k,0.19*k},pick=1+i,off=not h.paid}
             end
         end
-        strings={{2,4,true},{2,5,true},{2,6,true},{2,7,true},{1,2}}
+        strings={} for i=1,#h.setups do strings[i]={2,3+i,true} end strings[#strings+1]={1,2}
         B.title={h.title or "FRIDAY NIGHT",-1.08,0.605,0.105,BLUE}
     end
     for i,x in ipairs(c) do x.k=cards and cards[i] and cards.page==page and cards[i].k or 0 end
@@ -256,23 +271,24 @@ function fill()
     cards=c
 end
 local function turn(to) view.next=to end -- the notes go, and the others come
-local function picks() return page=="choose" and #B.heists or page=="way" and #chosen.ways or 5 end
+local function picks() return page=="choose" and #B.heists or page=="way" and #chosen.ways or 1+#plan.setups end
 local function enter()
     if page=="choose" then
         local h=B.heists[sel]
-        if not h.open then view.nope=vh.ticks()+350 return end
+        if not h.open and not h.paid then view.nope=vh.ticks()+350 return end
         chosen,plan,sure=h,h.paid or h,nil
         return turn(h.ways and not h.paid and "way" or "plan") -- once paid for, there is no other way
     end
+    if page=="way" and chosen.ways[sel].soon then view.nope=vh.ticks()+350 return end
     if page=="way" then plan,sure=chosen.ways[sel],nil return turn("plan") end
     local h=plan
     if not h.paid then
         if sel~=1 then sel=1 sure=nil
-        elseif B.wait>0 or B.cash<h.cost or B.busy then sure=nil view.nope=vh.ticks()+350
+        elseif other() or B.wait>0 or B.cash<h.cost or B.busy then sure=nil view.nope=vh.ticks()+350
         elseif not sure then sure=true
         else -- Dirty Money takes it; the page turns to paid once the save says so
             sure=nil
-            local b=bank() local ok,yes,why if b then ok,yes,why=pcall(b.heist_buy,h.cost,h.key) end
+            local b=bank() local ok,yes,why if b then ok,yes,why=pcall(b.heist_buy,h.cost,h.key,h.job) end
             if not ok or not yes then vh.log("Heist board: not paid: "..tostring(why or yes)) view.nope=vh.ticks()+350 end
             money_now()
         end
@@ -280,14 +296,22 @@ local function enter()
     elseif sel==1 then
         if not ready(h) then view.nope=vh.ticks()+350 elseif h.ids then vh.emit("heist:go",{id="heist"}) return B.close() end
     elseif h.ids then
-        if h.done[sel-1] and not (h.redo and h.redo[h.ids[sel-1]]) then view.nope=vh.ticks()+350 else vh.emit("heist:go",{id=h.ids[sel-1]}) return B.close() end
+        if before(h,sel-1) or h.done[sel-1] and not (h.redo and h.redo[h.ids[sel-1]]) then view.nope=vh.ticks()+350 else vh.emit("heist:go",{id=h.ids[sel-1]}) return B.close() end
     else h.done[sel-1]=not h.done[sel-1] or nil end -- only here: in the game this starts the job
     fill()
+end
+-- Straight to one page, only to look at it: picks nothing and never pays. No numbers: the first page
+function B.page(i,way)
+    if not view then return end
+    sure=nil
+    if i then chosen=B.heists[i] plan=way and chosen.ways[way] or plan or chosen.ways[1] end -- never empty: the old page is still drawn while it goes
+    turn(way and "plan" or i and "way" or "choose")
 end
 -- The whole heist off: asks first, then the setup money and the setups are gone
 local function cancel()
     if not sure then sel=1 sure=true return fill() end
-    sure=nil
+    sure=nil money_now()
+    if B.busy then view.nope=vh.ticks()+350 return fill() end -- the cash is being saved: do not end the job for nothing
     if plan.running then vh.emit("heist:stop",{}) end
     local b=bank() local ok,yes,why if b then ok,yes,why=pcall(b.heist_drop) end
     if not ok or not yes then vh.log("Heist board: not cancelled: "..tostring(why or yes)) view.nope=vh.ticks()+350 end
@@ -310,7 +334,7 @@ function B.open()
     local turn=(rot.z-want+math.pi)%(2*math.pi)-math.pi
     view={t=0,from={u=dx*face.r.x+dy*face.r.y,v=c.z-middle(),d=dx*face.n.x+dy*face.n.y,p=rot.x,y=turn,fov=native("CAM::GET_GAMEPLAY_CAM_FOV") or 50},want=want,last=vh.ticks(),d=wide(),show=0,sum=1}
     page,sel,sure,cards="choose",1,nil,nil
-    B.hid=true native("ENTITY::SET_ENTITY_VISIBLE",me(),false) -- the camera flies through where they stand
+    B.hid=true native("ENTITY::SET_ENTITY_VISIBLE",me(),false) native("ENTITY::FREEZE_ENTITY_POSITION",me(),true) -- the camera flies through where they stand
     money_now() vh.emit("heist:ask",{})
     if B.lamp.on then B.shade,B.tone=0.20,0x1A120C else pcall(shine) end -- under the lamp it always looks the same
     fill()
@@ -412,21 +436,71 @@ local function draw(q)
         end
         for _,t in ipairs(c.text or {}) do write(t[1],x,y-t[2]*z,math.min(t[3],0.87*sheet[c.pic][2]*c.w/long(t[1]))*z,t[4] or INK,1,c.off and (snaps[c.pic] and 0.7 or 0.45) or 0.92) end
         local m=c.stamp
-        if m and tex[m[1]] then local r=m[1]=="done" and 0.5 or m[1]=="tick" and 1 or 170/420 vh.draw.image(tex[m[1]],X(x+(m[2]-m[4]/2)*z),Y(y-(m[3]-m[4]*r/2)*z),W(m[4]*z),H(m[4]*r*z),al) end
+        if m and tex[m[1]] then local r=m[1]=="done" and 0.5 or m[1]=="tick" and 1 or m[1]=="needdrill" and 190/620 or 170/420 vh.draw.image(tex[m[1]],X(x+(m[2]-m[4]/2)*z),Y(y-(m[3]-m[4]*r/2)*z),W(m[4]*z),H(m[4]*r*z),al) end
     end
     for _,c in ipairs(cards) do if c.pick~=sel then one(c) end end
     for _,s in ipairs(strings) do if not s[3] then string(s) end end
     for _,c in ipairs(cards) do if c.pick==sel then one(c) end end
-    local tip=page=="choose" and (B.heists[sel].open and "[Left / Right] Choose   [Enter] Plan this heist   [Backspace] Leave" or "[Left / Right] Choose   [Backspace] Leave")
-        or page=="way" and "[Left / Right] Choose   ".."[Enter] Plan it this way   [Backspace] Other heists"
-        or not plan.paid and B.none and "Dirty Money is not running   [Backspace] Back" or not plan.paid and B.wait>0 and "Next heist in "..left():lower().."   [Backspace] Back" or not plan.paid and B.cash<plan.cost and "You need "..money(plan.cost-B.cash).." more   [Backspace] Back" or not plan.paid and sure and "[Enter] Pay "..money(plan.cost).." dirty cash. You don't get it back if you cancel   [Backspace] Back"
+    local tip=page=="choose" and ((B.heists[sel].open or B.heists[sel].paid) and "[Left / Right] Choose   [Enter] Plan this heist   [Backspace] Leave" or "[Left / Right] Choose   [Backspace] Leave")
+        or page=="way" and "[Left / Right] Choose   "..(chosen.ways[sel] and chosen.ways[sel].soon and "" or "[Enter] Plan it this way   ").."[Backspace] Other heists"
+        or not plan.paid and B.none and "Dirty Money is not running   [Backspace] Back" or not plan.paid and other() and "Finish or cancel "..other().name:lower():gsub("^the","the").." first   [Backspace] Back" or not plan.paid and B.wait>0 and "Next heist in "..left():lower().."   [Backspace] Back" or not plan.paid and B.cash<plan.cost and "You need "..money(plan.cost-B.cash).." more   [Backspace] Back" or not plan.paid and sure and "[Enter] Pay "..money(plan.cost).." dirty cash. You don't get it back if you cancel   [Backspace] Back"
         or plan.paid and sure and "Cancel the heist? You lose the "..money(plan.cost).." and every setup you did   [X] Cancel it   [Backspace] Keep it"
-        or not plan.paid and "[Enter] Pay "..money(plan.cost).." dirty cash   [Backspace] Back" or plan.running and (plan.running=="heist" and "[Enter] Stop the heist" or "[Enter] Stop this setup")..", you keep your money   [X] Cancel the heist   [Backspace] Back" or "[Left / Right] Choose   "..(sel>1 and (not plan.done[sel-1] and "[Enter] Do this setup" or plan.redo and plan.redo[plan.ids[sel-1]] and "[Enter] Pick another place" or "Done") or ready(plan) and "[Enter] Start the heist" or "Do the red ones first").."   [X] Cancel the heist   [Backspace] Other heists"
+        or not plan.paid and "[Enter] Pay "..money(plan.cost).." dirty cash   [Backspace] Back" or plan.running and (plan.running=="heist" and "[Enter] Stop the heist" or "[Enter] Stop this setup")..", you keep your money   [X] Cancel the heist   [Backspace] Back" or "[Left / Right] Choose   "..(sel>1 and (before(plan,sel-1) or not plan.done[sel-1] and "[Enter] Do this setup" or plan.redo and plan.redo[plan.ids[sel-1]] and "[Enter] Pick another place" or "Done") or ready(plan) and "[Enter] Start the heist" or "Do the red ones first").."   [X] Cancel the heist   [Backspace] Other heists"
     vh.draw.rect(0,0.955,1,0.045,tint(0x000000,0.62)) vh.draw.text(tip,0.5,0.963,0.024,tint(0xFFFFFF,1),1)
     if B.night and B.night>0 then vh.draw.rect(X(-B.w/2),Y(B.h/2),W(B.w),H(B.h),0x0A1020*256+math.floor(255*B.night*al)) end
 end
--- The villa's front door is locked and nothing can unlock it: the owner goes through it behind a short fade
+-- The villa's front door and the pair behind the hall are locked and nothing can unlock them, so while the player owns the
+-- villa the mod holds both halves of each open. Only if a half can't be found: through it with E, behind a short fade
 B.door={out={x=632.8,y=1140.2,z=2.8},inn={x=636.7,y=1141.3,z=2.8},h=4.98} -- h: looking into the house
+-- each half: model, which side its hinge is on, the middle of its doorway, and which way it looks when open (shut: 4.983, both halves alike). Measured with rays through the doorway
+B.leaves={}
+for _,q in ipairs({{x=634.36,y=1140.65},{x=644.79,y=1147.52}}) do
+    B.leaves[#B.leaves+1]={model=210413532,side=-1,mid=q,open=3.412} B.leaves[#B.leaves+1]={model=3512395161,side=1,mid=q,open=0.270}
+end
+-- and the garden gate in front, one leaf (prop_am_gate_res_31b_r, shut: 4.974). It opens towards the house
+B.leaves[#B.leaves+1]={model=147596447,side=-1,mid={x=614.63,y=1144.39},open=3.403,z={2.0,2.4}}
+B.reach=40
+local feel=vh.buffer(160)
+local fbase=((function(p) return p and (feel.set_entity and ((p+31)&~15)-8 or p) end)(tonumber((tostring(feel):match("(%x+)%s*$") or "0"),16)) or 0)+8
+local F=(fbase+15)&~15
+function B.probe(a,b) -- what stands between two points: the thing, and if there is anything at all
+    for i=0,152,4 do feel:set_u32(i,0) end
+    local t=native("SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE",a,b,511,me(),0)
+    native("SHAPETEST::GET_SHAPE_TEST_RESULT",t,F,F+16,F+32,F+48,false)
+    if feel:u32(F-fbase)==0 then return nil,false end
+    return feel:entity(F-fbase+48),true
+end
+local function across(q,s,z) -- a line through the doorway around q, s metres to the side of its middle
+    local dx,dy=0.9635,0.2676 local x,y=q.x-dy*s,q.y+dx*s
+    return B.probe({x=x-dx*2,y=y-dy*2,z=z},{x=x+dx*2.4,y=y+dy*2.4,z=z})
+end
+local function there(e) return e and native("ENTITY::DOES_ENTITY_EXIST",e)==true end
+local function turned(l) return native("ENTITY::GET_ENTITY_HEADING",l.e) end
+local function apart(a,b) return math.abs((a-b+math.pi)%(2*math.pi)-math.pi) end
+local function find(l)
+    for _,s in ipairs({1.0,0.9,1.1,0.5,0.7,0.3}) do for _,z in ipairs(l.z or {4.0,3.3}) do
+        local e=across(l.mid,s*l.side,z)
+        if there(e) then local m=native("ENTITY::GET_ENTITY_MODEL",e)
+            if math.type(m)=="integer" and m&0xffffffff==l.model then l.e=e return end
+        end
+    end end
+end
+local function hold() -- true: the front door stands open, or the way is free anyway
+    local now=vh.ticks()
+    if now<(B.felt or 0) then return B.free end
+    B.felt=now+500
+    for _,l in ipairs(B.leaves) do
+        if not there(l.e) then l.e=nil find(l) end
+        if l.e and apart(turned(l),l.open)>0.05 then -- shut, or the game put it back
+            native("ENTITY::FREEZE_ENTITY_POSITION",l.e,true)
+            native("ENTITY::SET_ENTITY_HEADING",l.e,l.open)
+        end
+    end
+    -- the angle alone does not say it: look through the front door
+    local q=B.leaves[1].mid local _,a=across(q,-0.5,4.0) local _,b=across(q,0.5,4.0) B.free=not a and not b
+    return B.free
+end
+function B.letgo() for _,l in ipairs(B.leaves) do if there(l.e) then native("ENTITY::FREEZE_ENTITY_POSITION",l.e,false) end l.e=nil end end
 local through
 local function door()
     if through then
@@ -441,8 +515,10 @@ local function door()
         return
     end
     local p,d=at(me()),B.door
-    if math.abs(p.z-d.out.z-1)>1.6 or (p.x-d.inn.x)^2+(p.y-d.inn.y)^2>10^2 then return end
+    if math.abs(p.z-d.out.z-1)>8 or (p.x-d.inn.x)^2+(p.y-d.inn.y)^2>B.reach^2 then return end
     if not B.asked or vh.ticks()-B.asked>1000 then B.asked=vh.ticks() money_now() end
+    if B.mine and hold() then return end
+    if math.abs(p.z-d.out.z-1)>1.6 then return end
     if not B.mine or native("PED::IS_PED_IN_ANY_VEHICLE",me(),false,false,false)==true or native("ENTITY::IS_ENTITY_DEAD",me())==true then return end
     local inside=(p.x-d.inn.x)^2+(p.y-d.inn.y)^2<1.5^2
     if not inside and (p.x-d.out.x)^2+(p.y-d.out.y)^2>1.8^2 then return end
@@ -491,6 +567,6 @@ vh.on_frame(function()
     draw(B.lag>0 and old or q)
     old=q
 end)
-vh.on_unload(function() B.close() drop() end)
-function B.off() B.close() drop() end
+vh.on_unload(function() B.close() B.letgo() drop() end)
+function B.off() B.close() B.letgo() drop() end
 vh.log("Heist board: ready")

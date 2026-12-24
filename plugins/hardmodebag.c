@@ -10,7 +10,8 @@ typedef union { U q[64]; D d[128]; } Buff;
 typedef struct { U a,b; } Guid;
 typedef struct { D id; U qty; Guid g; } Stack;
 typedef struct { Guid g,parent; U qty; int cls; } Cash;
-typedef struct { Guid bag; int bags,bad,n,c; Stack s[32]; Cash cash[9]; D seen; U sum[3]; } Snap;
+enum { MAXCASH=24 };
+typedef struct { Guid bag; int bags,bad,n,c; Stack s[32]; Cash cash[MAXCASH]; U sum[3]; } Snap;
 static void (*scriptRegister)(HMODULE,void(*)(void)),(*scriptUnregister)(HMODULE),(*scriptWait)(DWORD),(*nativeInit)(U),(*nativePush64)(U),(*logLine)(const char*);
 static U *(*nativeCall)(void);
 static D (*getGameVersion)(void);
@@ -32,10 +33,13 @@ static Guid visited[4096];static int used;
 // The carried bag is whatever bag sits in the bag slot: there are several kinds.
 // inBag: 1 directly in the carried bag, 3 deeper in it, 2 inside one stored elsewhere. A stored bag is not counted and can't pay.
 static int isBag(D t){return t==BAG||t==BAG2;}
-static void walk(D inv,Guid parent,D ptype,int depth,int inBag,Snap*s){
- static const D parents[]={0xed7f9a66,0x26457c8e,0x33894998,0x00fc0216,0xcfefdcf1,0xb84a2da6,0xa61b8949,0x6ab81283,0x88e64edf};
- static const D slots[]={0xf8248dc6,0x006854cf,0x81cc2559,0x9e5f7b71,0x937a1270,0x788d0627,0xa4373f43,0x8d339a67,0x3afc3978};
+// The game keeps money in drawers: an account (wallet, BuckMe, savings) holds drawers, a drawer holds one cash item. When one
+// is full it opens the next (BuckMe: 15,000, 85,000, 400,000 and on), so the account says whose money it is, not the drawer.
+static const D ACCOUNTS[]={0x7b78a969,0x33d93b8c,0x3cc125de},ACCOUNTSLOT=0xc83ae766,DRAWER=0x58dd14da;
+// account: -1, or 0 wallet, 1 BuckMe, 2 savings, when parent is one; drawer: the same, when parent is a drawer in one
+static void walk(D inv,Guid parent,D ptype,int depth,int inBag,int account,int drawer,Snap*s){
  Buff in={0},out;in.q[0]=parent.a;in.q[1]=parent.b;
+ int cash=0;
  for(int i=0;i<2048;i++){
   memset(&out,0,sizeof(out));U v[]={inv,(U)&in,i,(U)&out};
   D ok=(D)invoke(child,4,v);if(!ok)return;
@@ -58,13 +62,13 @@ static void walk(D inv,Guid parent,D ptype,int depth,int inBag,Snap*s){
    for(int k=0;k<s->n;k++)if(s->s[k].id==t)s->bad=1;
    s->s[s->n++]=(Stack){t,qty,g};
   }else if(t==CASH){
-   int k=0;while(k<9&&(parents[k]!=ptype||slots[k]!=out.d[9]))k++;
-   if(k==9||qty>0x7fffffff||(s->seen&(1u<<k))){s->bad=1;return;}
-   s->seen|=1u<<k;int cls=k==0?0:k<=3?1:2;
+   if(drawer<0||cash++||qty>0x7fffffff||s->c>=MAXCASH){s->bad=1;return;}
+   int cls=drawer;
    s->sum[cls]+=qty;s->cash[s->c++]=(Cash){g,parent,qty,cls};
   }
   if(s->bad)return;
-  walk(inv,g,t,depth+1,here,s);if(s->bad)return;
+  int acc=-1;for(int k=0;k<3;k++)if(t==ACCOUNTS[k]&&out.d[9]==ACCOUNTSLOT)acc=k;
+  walk(inv,g,t,depth+1,here,acc,out.d[9]==DRAWER?account:-1,s);if(s->bad)return;
  }
  s->bad=1;
 }
@@ -73,8 +77,10 @@ static int scan(D inv,Snap*s){
  Buff zero={0},top={0};memset(s,0,sizeof(*s));used=0;
  U v[]={inv,(U)&zero,0x48c58e62,0xa1212100,(U)&top};
  if(!inv||current()!=inv||(D)invoke(root,5,v)!=1||top.d[0]!=0x80000000)return 0;
- walk(inv,(Guid){top.q[0],top.q[1]},0,0,0,s);
- if(s->bad||moneyGet(0)<0||s->sum[0]!=(U)moneyGet(0))return 0;
+ walk(inv,(Guid){top.q[0],top.q[1]},0,0,0,-1,-1,s);
+ int64_t w=moneyGet(0);
+ // The wallet item may hold a little more than the game's own total. More than $1,000 apart, or less: not the wallet.
+ if(s->bad||w<0||s->sum[0]<(U)w||s->sum[0]-(U)w>1000)return 0;
  return current()==inv;
 }
 // Just the bag's own contents: quick enough to poll.
@@ -120,6 +126,7 @@ static int pay(const Pay*p){
  if(!usable())return NONE;
  D inv=current();U before[3];
  if(!scan(inv,&now)||now.bags!=1||!same(now.bag,p->bag)||now.n!=p->n)return NONE;
+ int64_t purse=moneyGet(0);
  memcpy(before,now.sum,sizeof before);
  Stack cur[32],got[32];U total=0;
  for(int i=0;i<p->n;i++){
@@ -131,7 +138,7 @@ static int pay(const Pay*p){
  if(!total||total>500)return NONE;
  int stop=0;U count=0;
  for(int i=0;i<p->n&&!stop;i++)for(U u=0;u<p->take[i]&&!stop;u++){
-  if(current()!=inv||moneyGet(0)!=(int64_t)before[0]){stop=1;break;}
+  if(current()!=inv||moneyGet(0)!=purse){stop=1;break;}
   submit(inv,cur[i].id,cur[i].g,1);
   int seen=0;
   for(int t=0;t<80;t++){
@@ -158,7 +165,7 @@ static int reset(const Reset*r){
  if(!usable())return NONE;
  D inv=current();
  if(!scan(inv,&now)||memcmp(now.sum,r->want,sizeof now.sum))return NONE;
- Cash list[9];U take[9];int n=now.c,any=0,changed=0,stop=0;U left[3]={0,r->keep>1?r->keep:1,1};memcpy(list,now.cash,sizeof list);
+ Cash list[MAXCASH];U take[MAXCASH];int n=now.c,any=0,changed=0,stop=0;U left[3]={0,r->keep>1?r->keep:1,1};memcpy(list,now.cash,sizeof list);
  for(int i=0;i<n;i++){
   Cash*c=&list[i];take[i]=(c->cls==2&&r->savings!=1)||(c->cls==0&&r->savings==2)?0:c->qty; // savings 2: BuckMe only
   if(c->cls&&take[i]){U k=left[c->cls]<take[i]?left[c->cls]:take[i];left[c->cls]-=k;take[i]-=k;}
@@ -273,6 +280,13 @@ static void runJob(void){
  }
  job=0;
 }
+// Once after the start, read-only. The first moments after a load can be too early: up to five looks, 2 s apart, then the reason.
+static void selfcheck(int*looks){
+ if(*looks>=5)return;
+ int ok=scan(current(),&now);int64_t figure=moneyGet(0);
+ *looks=ok?5:*looks+1;if(*looks<5)return;
+ char t[200];snprintf(t,sizeof t,"HardmodeBag self-check, read-only: %s, bags %d, cash stacks %d, odd item %d, wallet item %llu, wallet figure %lld",ok?"OK":"FAILED",now.bags,now.c,now.bad,(unsigned long long)now.sum[0],(long long)figure);logLine(t);
+}
 #ifndef MOCK
 // The phone tile's id, kept by scripts/hardmode_phone.luau in its storage file beside the game layer's program.
 static unsigned long long number(const char*b,const char*key){
@@ -296,10 +310,9 @@ static void script(void){
  logLine("HardmodeBag ready, idle until Hardmode Stash asks");
  for(int tick=0;;tick++){
   if(tick%40==0&&usable()&&current()){
-   char t[96];
    eventEmit("hardmode:bag:ready","1");
    tile(1);
-   if(!checked&&!job){checked=1;int ok=scan(current(),&now);snprintf(t,sizeof t,"HardmodeBag self-check, read-only: %s, bags %d, cash stacks %d",ok?"OK":"FAILED",now.bags,now.c);logLine(t);}
+   if(!job)selfcheck(&checked);
   }
   else tile(0);
   if(job)runJob();
@@ -320,14 +333,15 @@ BOOL WINAPI DllMain(HMODULE m,DWORD why,LPVOID unused){
 #define CHECK(x) do{if(!(x)){printf("FAIL %s line %d: %s\n",label,__LINE__,#x);exit(1);}}while(0)
 static const char*label="";
 static U id,args[10],out[2];static int stored,nested,vanish;static D kind;static int pos,calls,isOnline,two,ignoreAfter,steal,coin,lateAt,late;static D invNow;
-static U a,b,bank[9];static char sentName[64],sentJson[1400];
-static const D P[]={0xed7f9a66,0x26457c8e,0x33894998,0x00fc0216,0xcfefdcf1,0xb84a2da6,0xa61b8949,0x6ab81283,0x88e64edf};
-static const D S[]={0xf8248dc6,0x006854cf,0x81cc2559,0x9e5f7b71,0x937a1270,0x788d0627,0xa4373f43,0x8d339a67,0x3afc3978};
+static U a,b,bank[12];static int extra,stray;static char sentName[64],sentJson[1400];
+static const D P[]={0xed7f9a66,0x26457c8e,0x33894998,0x00fc0216,0xcfefdcf1,0xb84a2da6,0xa61b8949,0x6ab81283,0x88e64edf,0xdb44180c,0x1111,0x2222};
+static const D S[]={0xf8248dc6,0x006854cf,0x81cc2559,0x9e5f7b71,0x937a1270,0x788d0627,0xa4373f43,0x8d339a67,0x3afc3978,0x33aff5cf,0x3333,0x4444};
+static const int INSIDE[3][7]={{0,-1},{1,2,3,9,10,11,-1},{4,5,6,7,8,-1}}; // the drawers of each account
 static D version(void){return 1794606036u;} static int exists(U h){return 1;}
-static int lag;static int64_t bal(int i){if(i==2&&lag)return 260792;if(i==0)return bank[0];if(i==2)return bank[1]+bank[2]+bank[3];return bank[4]+bank[5]+bank[6]+bank[7]+bank[8];}
+static int lag,early,loose;static int64_t bal(int i){if(i==0&&early)return early<0?-1:0;if(i==2&&lag)return 260792;if(i==0)return bank[0]-loose;if(i==2)return bank[1]+bank[2]+bank[3]+bank[9]+bank[10]+bank[11];return bank[4]+bank[5]+bank[6]+bank[7]+bank[8];}
 static BOOL emit(const char*n,const char*j){strcpy(sentName,n);strcpy(sentJson,j);return 1;}
-static void lg(const char*s){}
-static void apply(U*r){D t=(D)(r[2]>>32),k=(D)(r[4]>>32);U q=r[5];if(t==0xfaef2a6a&&k==3)a-=q;else if(t==0x4d394efd&&k==4)b-=q;else if(t==CASH&&k>=100&&k<109)bank[k-100]-=q;else CHECK(!"bad target");}
+static char said[1400];static int lines;static void lg(const char*s){strcpy(said,s);lines++;}
+static void apply(U*r){D t=(D)(r[2]>>32),k=(D)(r[4]>>32);U q=r[5];if(t==0xfaef2a6a&&k==3)a-=q;else if(t==0x4d394efd&&k==4)b-=q;else if(t==CASH&&k>=100&&k<112)bank[k-100]-=q;else CHECK(!"bad target");}
 static U held[8];
 static void wt(DWORD ms){if(late&&(lateAt-=ms)<=0){late=0;apply(held);}}
 static void init(U h){id=h;pos=0;} static void push(U x){args[pos++]=x;}
@@ -337,10 +351,11 @@ static U*run(void){
  if(id==online)out[0]=isOnline; else if(id==ped)out[0]=12; else if(id==inventory)out[0]=invNow;
  else if(id==root){((Buff*)args[4])->d[0]=0x80000000;out[0]=1;}
  else if(id==child){D k=((Buff*)args[1])->d[3],i=(D)args[2];Buff*p=(Buff*)args[3];
-  if(k==0){if(i==0)node(p,1,HOLDER,5,1);else if(i<10)node(p,20+i,P[i-1],7,1);else if(i==10&&two)node(p,8,HOLDER,5,1);}
+  if(k==0){if(i==0)node(p,1,HOLDER,5,1);else if(i<4)node(p,40+i,ACCOUNTS[i-1],ACCOUNTSLOT,1);else if(i==4&&two)node(p,8,HOLDER,5,1);else if(i==4&&stray)node(p,140,CASH,7,5);}
+  else if(k>40&&k<44){int n=0;while(INSIDE[k-41][n]>=0)n++;if((int)i<n)node(p,21+INSIDE[k-41][i],P[INSIDE[k-41][i]],DRAWER,1);}
   else if(k==1&&!i&&(!vanish||a||b))stored?node(p,2,BAG,0x334bdc73,1):node(p,2,kind,BAGSLOT,1);
   else if(k==8&&!i)node(p,7,BAG,BAGSLOT,1);
-  else if(k>20&&k<30){if(!i&&bank[k-21])node(p,100+k-21,CASH,S[k-21],bank[k-21]);}
+  else if(k>20&&k<33){if(!i&&bank[k-21])node(p,100+k-21,CASH,S[k-21],bank[k-21]);else if(i==1&&extra==(int)k-21)node(p,150,CASH,9,5);}
   else if(k==2){D w=i;if(a){if(!w){node(p,3,0xfaef2a6a,LOOTSLOT,a);return out;}w--;}if(b&&!w)node(p,4,0x4d394efd,LOOTSLOT,b);}
   else if(k==4&&!i&&nested)node(p,9,nested==2?CASH:nested==3?BAG:0x1234,LOOTSLOT,1);
  }else if(id==use){U*r=(U*)args[1];calls++;
@@ -350,8 +365,8 @@ static U*run(void){
   apply(r);if(steal==calls)b--;if(coin==calls)bank[0]++;}
  return out;
 }
-static int addMode;static BOOL addm(int w,int64_t n){CHECK(w==2);if(addMode==1)return 0;if(addMode!=2)bank[1]+=n;if(addMode==3)bank[0]++;return 1;}
-static void fresh(const char*l){addMode=0;label=l;a=14;b=6;U x[9]={11628,200000,60792,0,2000000,0,0,0,0};memcpy(bank,x,sizeof x);kind=BAG;vanish=stored=nested=lag=calls=isOnline=two=steal=coin=late=lateAt=0;ignoreAfter=-1;invNow=0xc0000002;job=0;lastId=0;sentJson[0]=0;}
+static int addMode;static BOOL addm(int w,int64_t n){CHECK(w==2);if(addMode==1)return 0;if(addMode==4)bank[9]+=n;else if(addMode!=2)bank[1]+=n;if(addMode==3)bank[0]++;return 1;}
+static void fresh(const char*l){addMode=0;label=l;a=14;b=6;extra=-1;stray=0;U x[12]={11628,200000,60792,0,2000000,0,0,0,0,0,0,0};memcpy(bank,x,sizeof x);kind=BAG;early=lines=0;said[0]=0;vanish=stored=nested=lag=calls=isOnline=two=steal=coin=late=lateAt=0;ignoreAfter=-1;invNow=0xc0000002;job=0;lastId=0;sentJson[0]=0;}
 static const char*ask="[7,2147483648,0,0,2,2,4209977962,14,13,1295601405,6,6]";
 static void go(const char*j){onPay("",j,NULL);if(job)runJob();}
 static void wipe(const char*j){onReset("",j,NULL);if(job)runJob();}
@@ -418,7 +433,35 @@ int main(void){
  fresh("sweep keeps across stacks");wipe("[8,11628,260792,2000000,2,230000]");IS("[8,1]");CHECK(bal(2)==230000);
  fresh("sweep nothing to take");wipe("[8,11628,260792,2000000,2,300000]");IS("[8,1]");CHECK(!calls&&bal(2)==260792);
  fresh("only a sweep keeps money");wipe("[8,11628,260792,2000000,0,5000]");CHECK(!sentJson[0]);
+ loose=83;fresh("83 over: read");bank[0]=83;onRead("","[3]",NULL);runJob();IS("[3,1,83,260792,2000000]");CHECK(!calls);
+ fresh("83 over: deposit");bank[0]=83;put("[8,83,260792,2000000,29250]");IS("[8,1]");CHECK(bal(2)==290042&&bank[0]==83&&bal(3)==2000000);
+ fresh("83 over: BuckMe pays");bank[0]=83;wipe("[8,83,260792,2000000,2,254292]");IS("[8,1]");CHECK(bal(2)==254292&&bank[0]==83&&bal(3)==2000000);
+ fresh("83 over: loot pays");go(ask);IS("[7,1,4209977962,13,1295601405,6]");CHECK(bank[0]==11628);
+ fresh("83 over: money moves");coin=2;go(ask);CHECK(calls==2&&strstr(sentJson,"[7,2"));
+ fresh("83 over: deposit disturbed");addMode=3;put("[8,11628,260792,2000000,5]");IS("[8,2]");
+ loose=1001;fresh("too far apart");put("[8,11628,260792,2000000,5]");IS("[8,0]");CHECK(bal(2)==260792);
+ loose=-1;fresh("item under the total");put("[8,11628,260792,2000000,5]");IS("[8,0]");CHECK(bal(2)==260792);
+ loose=0;
  fresh("busy");onPay("",ask,NULL);onReset("",  "[9,11628,260792,2000000,0]",NULL);IS("[9,0]");CHECK(job==1&&!strcmp(sentName,"hardmode:money:result"));
+#define LOG(x) CHECK(lines==1&&!strcmp(said,"HardmodeBag self-check, read-only: " x))
+ {int k=0;fresh("check at once");for(int i=0;i<20;i++)selfcheck(&k);LOG("OK, bags 1, cash stacks 4, odd item 0, wallet item 11628, wallet figure 11628");CHECK(k==5);}
+ for(int bad=1;bad<5;bad++){int k=0;fresh("wallet figure late");early=1;for(int i=0;i<bad;i++){selfcheck(&k);CHECK(!lines&&k==i+1);}early=0;for(int i=0;i<20;i++)selfcheck(&k);LOG("OK, bags 1, cash stacks 4, odd item 0, wallet item 11628, wallet figure 11628");}
+ {int k=0;fresh("wallet figure never right");early=1;for(int i=0;i<4;i++){selfcheck(&k);CHECK(!lines);}for(int i=0;i<20;i++)selfcheck(&k);LOG("FAILED, bags 1, cash stacks 4, odd item 0, wallet item 11628, wallet figure 0");}
+ {int k=0;fresh("no wallet figure");early=-1;for(int i=0;i<20;i++)selfcheck(&k);LOG("FAILED, bags 1, cash stacks 4, odd item 0, wallet item 11628, wallet figure -1");}
+ {int k=0;fresh("odd item");nested=1;for(int i=0;i<20;i++)selfcheck(&k);CHECK(lines==1&&strstr(said,"FAILED, bags 1,")&&strstr(said,"odd item 1,"));}
+ {int k=0;fresh("not in story mode yet");isOnline=1;for(int i=0;i<4;i++)selfcheck(&k);CHECK(!lines);isOnline=0;selfcheck(&k);LOG("OK, bags 1, cash stacks 4, odd item 0, wallet item 11628, wallet figure 11628");}
+ {int k=0;fresh("no money at all");memset(bank,0,sizeof bank);selfcheck(&k);LOG("OK, bags 1, cash stacks 0, odd item 0, wallet item 0, wallet figure 0");}
+ {int k=0;U was[9];fresh("the check only reads");memcpy(was,bank,sizeof was);early=1;for(int i=0;i<20;i++)selfcheck(&k);early=0;CHECK(!calls&&!job&&!lastId&&!sentJson[0]&&a==14&&b==6&&!memcmp(was,bank,sizeof was));}
+ {int k=0;fresh("a payment after failed looks");early=1;for(int i=0;i<3;i++)selfcheck(&k);early=0;go(ask);IS("[7,1,4209977962,13,1295601405,6]");lines=0;for(int i=0;i<9;i++)selfcheck(&k);CHECK(lines==1&&strstr(said,"OK, bags 1"));}
+ // over $500,000 the game opens a fourth BuckMe drawer (seen 2026-12-23: 414,052 and 136,000 came to 550,052)
+ #define FULL bank[0]=83;loose=83;bank[1]=15000;bank[2]=85000;bank[3]=314052
+ fresh("a new drawer");FULL;addMode=4;put("[9,83,414052,2000000,136000]");IS("[9,1]");CHECK(bal(2)==550052);
+ fresh("read with it");FULL;bank[3]=400000;bank[9]=50052;onRead("","[5]",NULL);runJob();IS("[5,1,83,550052,2000000]");
+ fresh("two more drawers");FULL;bank[3]=400000;bank[9]=500000;bank[10]=1000000;bank[11]=7;onRead("","[5]",NULL);runJob();IS("[5,1,83,2000007,2000000]");
+ fresh("BuckMe pays from all of them");FULL;bank[3]=400000;bank[9]=50052;wipe("[8,83,550052,2000000,2,500000]");IS("[8,1]");CHECK(bal(2)==500000&&bank[0]==83&&bal(3)==2000000);
+ fresh("two cash items in one drawer");loose=0;extra=2;onRead("","[5]",NULL);runJob();CHECK(strstr(sentJson,"[5,0,"));
+ fresh("cash outside the accounts");loose=0;stray=1;onRead("","[5]",NULL);runJob();CHECK(strstr(sentJson,"[5,0,"));loose=0;
+ puts("PASS: self-check, 5 looks");
  puts("PASS: plugin payments, refusals, partial, late, disturbed, junk requests, money reset, savings option");return 0;
 }
 #endif

@@ -163,15 +163,22 @@ static int stop(void){ // 1: safe to unload
 static void (*scriptRegister)(HMODULE,void(*)(void)),(*scriptUnregister)(HMODULE),(*scriptWait)(DWORD);
 static HMODULE me;
 static void pin(void){HMODULE h;GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_PIN|GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,(char*)onBarrier,&h);}
+// Steam's overlay and ViceHook's hook in the game's picture do not go together: the game drops to 3 frames a second on the loading
+// screen. With the overlay in the game nothing here may make ViceHook hook, and Dirty Money is told to leave its phone app off.
+static BOOL(*tellAll)(const char*,const char*);static int steam;
+static void rest(int ms){for(;ms>0;ms-=1000){if(tellAll)tellAll("hardmode:screen",steam?"1":"0");scriptWait(ms<1000?ms:1000);}}
 static void script(void){
+ tellAll=(void*)GetProcAddress(GetModuleHandleA("ViceHook.dll"),"eventEmit");
+ {int o=GetModuleHandleA("gameoverlayrenderer64.dll")!=NULL,q=GetModuleHandleA("gta6-custom-radio.asi")!=NULL;steam=o&&q;if(o&&!q)say("HardmodeScreen: Steam's overlay is in the game, without the radio plugin: the phone app stays on");}
+ if(steam){say("HardmodeScreen: Steam's overlay is in the game, the phone app stays off");for(;;)rest(60000);}
  static BOOL(*phoneOpen)(void);phoneOpen=(void*)GetProcAddress(GetModuleHandleA("ViceHook.dll"),"phoneScreenOpen");
- say("HardmodeScreen: script started");scriptWait(5000);if(phoneOpen)phoneOpen();      // makes ViceHook put its hooks in
- int got=0;for(int i=0;i<20&&!(got=start());i++){scriptWait(3000);if(phoneOpen)phoneOpen();}
+ say("HardmodeScreen: script started");rest(5000);if(phoneOpen)phoneOpen();      // makes ViceHook put its hooks in
+ int got=0;for(int i=0;i<20&&!(got=start());i++){rest(3000);if(phoneOpen)phoneOpen();}
  if(!got)say("HardmodeScreen: ViceHook's phone hook was not found, doing nothing");
 #ifdef TRACE
  for(;;){scriptWait(200);if(!tracing&&have&&GetTickCount64()-lastDraw<200){tracing=1;say("HardmodeScreen: tracing");for(int i=0;i<30&&evn<EVN;i++)scriptWait(1000);tracing=2;scriptWait(200);dump();}}
 #else
- for(;;)scriptWait(60000);
+ for(;;)rest(60000);
 #endif
 }
 static void bye(void){if(!stop())pin();}         // still in use by someone: stay loaded, doing nothing

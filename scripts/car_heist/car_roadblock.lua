@@ -2,7 +2,7 @@
 return function(native,colour)
     local P={}
     local buf=vh.buffer(48)
-    local base=(tonumber((tostring(buf):match("(%x+)%s*$") or "0"),16) or 0)+8
+    local base=((function(p) return p and (buf.set_entity and ((p+31)&~15)-8 or p) end)(tonumber((tostring(buf):match("(%x+)%s*$") or "0"),16)) or 0)+8
     local A=(base+15)&~15 local O=A-base
     local function seen(p) -- where on the screen, 0 to 1; nil when it is not on it
         if native("GRAPHICS::GET_SCREEN_COORD_FROM_WORLD_COORD",p,A,A+16)~=true then return end

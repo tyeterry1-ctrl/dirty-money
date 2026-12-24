@@ -16,7 +16,7 @@ return function(h)
         {"Pistachio Green",0x61474f9a,0x72f3a38b},{"Dark Blue",0xb0682ddc,0xcfb2612e},{"Harbor Blue",0xf2e0d1bb,0x011c9f39},{"Pure Violet",0x157f8ff3,0x41439184}}
     local native,me,there,at,far,aboard=h.native,h.me,h.there,h.at,h.far,h.aboard
     local GUARDS=vh.joaat("DM_HEIST_GUARDS")
-    local plan=require("plan")(native,0xFF4FB4)
+    local plan=require("car_roadblock")(native,0xFF4FB4)
     -- People who are down and bleeding out (the yellow hit marker) count as dead
     local function dead(e) return not there(e) or native("ENTITY::IS_ENTITY_DEAD",e)==true or native("ENTITY::IS_ENTITY_A_PED",e)==true and native("PED::IS_PED_FATALLY_INJURED",e)==true end
     local function stars() return (native("PLAYER::GET_PLAYER_WANTED_LEVEL",me()) or 0)>0 end
@@ -206,6 +206,8 @@ return function(h)
         r.building=true
         h.guard(r,"roadblock",function()
             for _,x in ipairs(r.gate.parts) do x.z=h.land(place(r.gate,x.side,x.on)) or x.z end -- the ground under each, now that it is there
+            for _=1,12 do if h.now()~=r then return end if not taken(r.gate) then break end vh.wait(250) end -- traffic goes by
+            if h.now()~=r then return end
             if build(r,r.gate) then vh.log(("Car heist: roadblock at %.0f %.0f z %.1f, %d things, %d rams"):format(r.gate.x,r.gate.y,r.gate.z,#r.block,#r.rams)) end
         end)
     end
@@ -503,7 +505,7 @@ return function(h)
             pcall(native,"PED::ADD_RELATIONSHIP_GROUP",FOES,h.aligned)
             local mine=native("PED::GET_PED_RELATIONSHIP_GROUP_HASH",me())
             native("PED::SET_RELATIONSHIP_BETWEEN_GROUPS",5,FOES,mine) native("PED::SET_RELATIONSHIP_BETWEEN_GROUPS",5,mine,FOES)
-            h.pin(r,function() return vh.marker_add_for(r.goal,"friendly") end)
+            h.pin(r,function() return require("hud").mark(vh.marker_add_for(r.goal,"friendly")) end)
             native("ENTITY::SET_ENTITY_MAX_HEALTH",r.goal,800) native("ENTITY::SET_ENTITY_HEALTH",r.goal,800,me(),false,false) -- he can take some
             r.coming=true vh.notify("They found him. Keep the buyer alive.")
             native("TASK::CLEAR_PED_TASKS",r.goal,true,false) native("TASK::TASK_COWER",r.goal,-1,me(),0) -- down on his knees, he stays where he is
@@ -636,8 +638,8 @@ return function(h)
         wipe(r,v)
     end
     local near=vh.buffer(64)
-    local N=(((tonumber((tostring(near):match("(%x+)%s*$") or "0"),16) or 0)+8+15)&~15)
-    local nbase=(tonumber((tostring(near):match("(%x+)%s*$") or "0"),16) or 0)+8
+    local N=((((function(p) return p and (near.set_entity and ((p+31)&~15)-8 or p) end)(tonumber((tostring(near):match("(%x+)%s*$") or "0"),16)) or 0)+8+15)&~15)
+    local nbase=((function(p) return p and (near.set_entity and ((p+31)&~15)-8 or p) end)(tonumber((tostring(near):match("(%x+)%s*$") or "0"),16)) or 0)+8
     -- Cars are found with a shape test: the game's own GET_CLOSEST_VEHICLE crashed inside again and again (2026-12-22)
     function L.sweep(r,p) -- a third of the ring each time, all of it within a second
         if r.sweeping then return end

@@ -4,8 +4,7 @@ param([string]$Folder, [switch]$Uninstall, [switch]$Yes)
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $src = Join-Path $here 'files'
-$official = '7fa334ed8c5074491f20e02967de9ca5b97489c12d2c0473b1195c2a40698596'  # ViceHook 0.26.0 as released
-$plugins = 'HardmodeBag.asi', 'HardmodeSave.asi', 'HardmodeScreen.asi', 'HardmodeWallet.asi', 'ModmeeFix.asi', 'HardmodeUpdates.asi'
+$plugins = 'HardmodeBag.asi', 'HardmodeSave.asi', 'HardmodeScreen.asi', 'HardmodeWallet.asi', 'ModmeeFix.asi', 'HardmodeUpdates.asi', 'HeistOutfit.asi'
 $keep = 'settings.json', 'store.json'   # only put there when missing, so an update keeps the player's own
 function Say([string]$t, [string]$c = 'Gray') { Write-Host $t -ForegroundColor $c }
 function Stop-Here([string]$t) { Say ''; Say $t 'Red'; exit 1 }
@@ -103,7 +102,7 @@ function Find-Vodka([string[]]$Roots = (Get-Roots)) {
 # --- end of finding VODKA ---
 
 Say ''
-Say 'Dirty Money 0.43.1' 'Magenta'
+Say 'Dirty Money 0.44.0' 'Magenta'
 Say 'For GTA VI offline story mode on VODKA.'
 Say ''
 if (-not $Folder) { $Folder = Find-Vodka }
@@ -166,10 +165,9 @@ if (Test-Path -LiteralPath $dll) {
     $v = [version]'0.0'
     $null = [version]::TryParse("$((Get-Item -LiteralPath $dll).VersionInfo.FileVersion)".Trim(), [ref]$v)
     if ($h -eq (Hash $ours)) { $newHook = $false; Say 'ViceHook: the right one is already there.' }
-    elseif ($h -eq $official) { Say 'ViceHook: 0.26.0 is there. It will be swapped for the copy with the VODKA start-up fix.' }
-    elseif ($v -gt [version]'0.26.0') { $newHook = $false; Say "ViceHook: yours is newer ($v) and stays. The mod was made on 0.26.0." 'Yellow' }
-    else { Say "ViceHook: yours ($v) is older and will be updated to 0.26.0." }
-} else { Say 'ViceHook 0.26.0 and ViceMenu will be installed too.' }
+    elseif ($v -gt [version]'0.31.0') { $newHook = $false; Say "ViceHook: yours is newer ($v) and stays. The mod was made on 0.31.0." 'Yellow' }
+    else { Say "ViceHook: yours ($v) will be replaced by the official 0.31.0. A copy of yours is kept." }
+} else { Say 'ViceHook 0.31.0 and ViceMenu will be installed too.' }
 $menu = Join-Path $mods 'ViceMenu.asi'
 $newMenu = $newHook -or -not (Test-Path -LiteralPath $menu)
 $vise = Test-Path -LiteralPath (Join-Path $Folder 'vise_core.dll')

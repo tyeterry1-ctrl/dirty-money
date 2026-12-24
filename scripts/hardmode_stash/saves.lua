@@ -19,7 +19,18 @@ return function(c)
         return true
     end
     local function ped() local p=vh.native("PLAYER::PLAYER_PED_ID") return p and tostring(p) end
-    local load,wrote,first=nil,nil,true
+    local load,wrote,first=nil,nil,vh.kept("savesSeen")==nil -- the first one since the game started; not after only this mod was reloaded
+    vh.keep("savesSeen",true)
+    -- The load can be told after the new world is there, so the player's handle misses it, and it also changes when you switch
+    -- between Lucia and Jason. It only counts when the thread can't be read. A load stops all the game's scripts, so this mod
+    -- goes on in another script thread. Not the clock: that one is also changed by mod menus.
+    local thread,moved=nil,nil
+    local function follow()
+        local ok,now=pcall(vh.native,"SCRIPT::GET_ID_OF_THIS_THREAD")
+        if not ok or math.type(now)~="integer" or now<=0 then thread=nil return end
+        if thread and now~=thread then moved=vh.ticks() end
+        thread=now
+    end
 
     -- A save was finished: this is the stash that belongs to it.
     local function remember()
@@ -32,9 +43,11 @@ return function(c)
         book.live=w.slot
         keep()
     end
+    -- Nothing to put back, but a load takes the markers off the map
+    local function pins() if c.pins then pcall(c.pins) end keep() end
     local function apply()
         local l=load
-        load=nil
+        load,moved=nil,nil -- one change of thread is one load
         vh.keep("saveLoad",l.id)
         local s=book.slots[l.slot]
         local state=type(s)=="table" and s.state
@@ -44,13 +57,13 @@ return function(c)
         -- Without a record of exactly this save: the same slot keeps what there is, another slot gets its last record.
         if not state or (not exact and from==l.slot) then
             vh.log(("Save %s version %d was loaded. No stash is on record for it, so nothing changed"):format(l.slot,l.v))
-            return keep()
+            return pins()
         end
         local good,d=pcall(function() return c.valid(J.decode(J.encode(state))) end)
-        if not good then vh.log("The stash on record for save "..l.slot.." is damaged. Nothing changed") return keep() end
+        if not good then vh.log("The stash on record for save "..l.slot.." is damaged. Nothing changed") return pins() end
         if same(d,c.get()) and not c.locked() then
             vh.log(("Save %s version %d was loaded. The stash already matches"):format(l.slot,l.v))
-            return keep()
+            return pins()
         end
         if not pcall(function() vh.write_file("save.before-load.json",J.encode(c.copy())) end) then
             return c.note("Your stash could not be backed up, so it was not matched to this save.")
@@ -65,6 +78,7 @@ return function(c)
         if type(v)~="table" or not int(v[1]) or not int(v[2]) or not int(v[3]) then return end
         if vh.kept("saveLoad")==v[1] or load and load.id==v[1] then first=false return end
         -- Reading a save is not enough: the world has to come up anew. At the start of the game it always does.
+        if wrote then remember() wrote=nil end -- saved just before this load: written down first, never after it
         load={id=v[1],slot=tostring(v[2]),v=v[3],ped=ped(),at=vh.ticks(),sure=first or load and load.sure}
         first=false
     end)
@@ -74,12 +88,13 @@ return function(c)
     end)
     vh.after(5000,function() first=false end)
     vh.every(250,function()
+        follow()
         if load then
             local now=ped()
-            if now~=load.ped then load.sure=true end
+            if not thread and now~=load.ped or moved and moved>=load.at-5000 then load.sure=true end
             if load.sure and now and not c.flying() then apply()
             elseif not load.sure and vh.ticks()-load.at>180000 then
-                vh.log("Save "..load.slot.." was read but not loaded")
+                vh.log("Save "..load.slot.." was read but not loaded (script thread "..tostring(thread)..")")
                 vh.keep("saveLoad",load.id)
                 load=nil
             end

@@ -1,3 +1,5 @@
+require("controller") -- first: prompts for the controller
+UI=require("hud") UI.markers("DM_GOAL_GANGS")
 local native, key, note = vh.native, vh.key_pressed, vh.notify
 local cfg, data, menu, previous
 local function uint(x)
@@ -13,14 +15,20 @@ local function valid(d)
     local coming={}
     for _,x in ipairs(type(d.payouts)=="table" and d.payouts or {}) do if type(x)=="table" and uint(x.pay) and x.pay>0 and uint(x.ready) and type(x.name)=="string" and (x.tell==nil or uint(x.tell)) then coming[#coming+1]=x end end
     d.payouts=coming[1] and coming or nil
+    -- Finished heists, for the app: {name, job, way, pay, seen, find, at}
+    local done={}
+    for _,x in ipairs(type(d.heists)=="table" and d.heists or {}) do if type(x)=="table" and uint(x.pay) and uint(x.at) and type(x.name)=="string" and (x.find==nil or type(x.find)=="string") then done[#done+1]=x end end
+    d.heists=done[1] and done or nil
     d.visited = d.visited or {}
     assert(type(d.visited)=="table")
     local ids, count = {}, 0
     for i,p in pairs(d.properties) do
         assert(uint(i) and i>0 and type(p.id)=="string" and not ids[p.id] and uint(p.balance))
         for j=1,3 do assert(type(p.coords[j])=="number" and math.abs(p.coords[j])<math.huge) end
-        local w=p.wash
-        assert(w==nil or type(w)=="table" and uint(w.amount) and uint(w.pay) and uint(w.ready) and w.pay<=w.amount)
+        -- Batches being laundered here. Up to 0.43.1 there was one, in p.wash
+        if p.wash~=nil then assert(type(p.wash)=="table" and p.washes==nil) p.washes,p.wash={p.wash},nil end
+        assert(p.washes==nil or type(p.washes)=="table" and #p.washes>0)
+        for _,w in ipairs(p.washes or {}) do assert(type(w)=="table" and uint(w.amount) and uint(w.pay) and uint(w.ready) and w.pay<=w.amount) end
         ids[p.id], d.visited[p.id], count = true,true,count+1
     end
     for i=1,count do assert(d.properties[i]) end
@@ -35,6 +43,7 @@ local function write(d)
 end
 local locked = false
 local extras
+local heists -- heist_money.lua, for the history in the app
 local gangs -- gangs.lua; nil when it could not start, and everything else goes on without it
 -- Hand whatever pending record is on disk to the repair page.
 local function repair()
@@ -190,6 +199,21 @@ local function pickUp(i,held,amount)
     d.carry=(d.carry or 0)+n
     if commit(d) then success(("Picked up $%d."):format(n)) end
 end
+-- What a business earned is clean: it goes to BuckMe, not into the bag. Without the plugin for that: the bag, as before.
+local function collect(i)
+    local p=data.properties[i]
+    if p.balance<=0 then return note("Nothing to collect yet.") end
+    if not extras.banks() then return pickUp(i) end
+    local id=p.id
+    extras.collect(i,function(d)
+        for _,x in ipairs(d.properties) do if x.id==id and x.balance>0 then
+            local n=x.balance
+            x.balance=0
+            if goals then goals.bump(d,"took",n) end
+            return n
+        end end
+    end,function() note("BuckMe can't be reached, so it went in your bag.") pickUp(i) end)
+end
 local function dropOff(i)
     local d=copy()
     local p=d.properties[i]
@@ -254,7 +278,7 @@ local function level(n)
 end
 local function rankName() return goals and data.career and goals.rank() or level(data.totalEarned) end
 local function line(s,y)
-    vh.draw.text(s,0.227,y,0.022,0xFFFFFFFF)
+    UI.text(s,0.227,y,0.022,0xFFFFFFFF)
 end
 local phoneOpen,phonePulse=false,0
 local pin,pinned,stickHeld
@@ -353,7 +377,7 @@ end
 local function releaseProperty(req)
     local i=req.index
     local p=data.properties[i]
-    if p and p.wash then return note("Wait until the laundering there is done.") end
+    if p and p.washes then return note("Wait until the laundering there is done.") end
     if locked or flight or not p or p.id~=req.id or p.balance~=req.amount or propertyName(i)~=req.name then
         return note("Property changed. Review it again.")
     end
@@ -370,6 +394,7 @@ local function releaseProperty(req)
 end
 local slotArmed=false
 local function phonePanel(pos)
+    vh.pad_skip()
     vh.block_input("E")
     local draw=vh.draw
     local mint,white,muted=0x78F1BDFF,0xF4FAF9FF,0xACC4C9FF
@@ -487,33 +512,8 @@ local function phonePanel(pos)
         draw.rect(mouse.x-0.003,mouse.y-0.005,0.006,0.010,white)
     end
 end
--- GTA VI Explorer map points, not verified entrances. See README for sources.
--- The first two can't be bought, so they are never shown. They stay because the others go by their number.
-local sites={
-    {"Neo Paloma Apts","luxury",-853.8,-802.9,4.5},
-    {"Grime Fighters","stash",-1376.3,-1090.6,3.7},
-    {"FUPO Auto Parts","business",-1374.3,-1230.8,3.7},
-    {"Southside Storage","stash",-1410.8,-1281.1,3.0},
-    {"Frank's Waffles","business",-1210.6,-1228.1,4.3},
-    {"Eternity Apts","luxury",-1179.2,-1438.0,3.5},
-    {"The Borough Condos","luxury",-861.0,-1535.8,8.6}
-}
--- Stable key, name, map point, price, earnings/minute (zero for homes), capacity.
-local listings={
-    {"spin-t","Spin-itch Tequesta",-1067.2,-1239.9,3.2,2000,10,5000},
-    {"spin-d","Spin-itch Downtown",-299.3,115.8,9.2,3000,15,7500},
-    {"waffle","Frank's Waffles",-1210.6,-1228.1,4.3,4000,20,10000},
-    {"cafe-t","Mamma Cita Tequesta",-937.3,-988.6,2.6,5500,30,12000},
-    {"cafe-w","Mamma Cita West",-723.5,-206.1,3.2,6500,35,14000},
-    {"cafe-e","Mamma Cita East",-531.1,-447.9,5.7,7500,40,16000},
-    {"cafe-o","Mamma Cita Oldby",1683.6,1343.7,3.3,9000,50,18000},
-    {"boats","Gran Calidad Boats",-1312.3,-615.5,3.6,11000,65,20000},
-    {"marine","Compass Marine",-1165.0,-596.9,3.6,15000,90,30000},
-    {"eternity","Eternity Apts",-1179.2,-1438.0,3.5,17500,0,75000},
-    {"borough","The Borough Condos",-861.0,-1535.8,8.6,20000,0,125000},
-    -- The point is the front door. The heists are planned here, for the top rank only. The vault is always in the kitchen
-    {"villa","Island Villa",632.8,1140.2,2.8,50000,0,200000,rank="Kingpin",vault={641.5,1149.0,2.8}}
-}
+local places=require("places") -- every location the mod knows
+local sites,listings,garages=places.sites,places.listings,places.garages
 local function listingOwner(site)
     for i,p in ipairs(data.properties) do
         if p.id=="site:"..site[1] then return i,p end
@@ -566,9 +566,9 @@ local function listingPanel(s,pos,ped,id)
         review=nil text="Waiting for offline wallet connection"
     elseif p then
         review=nil
-        text="Owned   |   "..dollars(p.balance).." available   |   [E] Take it in a bag"
+        text="Owned   |   "..dollars(p.balance).." earned   |   "..(extras.banks() and "[E] Transfer to BuckMe" or "[E] Take it in a bag")
         if key("E") then
-            pickUp(i)
+            collect(i)
         end
     elseif listingLock(s) then
         review=nil text=dollars(s[6]).."   |   "..listingLock(s)
@@ -601,9 +601,9 @@ local function listingPanel(s,pos,ped,id)
         text="[E] Buy for "..dollars(s[6])..(business and "   |   Collect on site" or s.vault and "   |   Vault in the kitchen" or "   |   Vault at this spot")
         if key("E") then review={site=s,id=id,x=pos.x,y=pos.y,z=pos.z} end
     end
-    vh.draw.rect(0.22,0.80,0.46,0.093,0x101A21ED)
-    vh.draw.text(title,0.23,0.811,0.020,kind.colour)
-    vh.draw.text(text,0.23,0.849,0.019,0xFFFFFFFF)
+    UI.box(0.22,0.80,0.46,0.093,0x101A21ED)
+    UI.title(title,0.23,0.811,0.020,kind.colour)
+    UI.text(text,0.23,0.849,0.019,0xFFFFFFFF)
     return true
 end
 local scouting,scoutPins,lastVisit=vh.kept("scoutSites") or -1,{},nil
@@ -670,9 +670,9 @@ local function businessPanel(pos,id,ped)
         buying=false
         text="FUPO   |   Waiting for offline wallet connection"
     elseif p then
-        text="FUPO   |   "..dollars(p.balance).." ready   |   [E] Take it in a bag"
+        text="FUPO   |   "..dollars(p.balance).." earned   |   "..(extras.banks() and "[E] Transfer to BuckMe" or "[E] Take it in a bag")
         if key("E") then
-            pickUp(i)
+            collect(i)
         end
     elseif usedSlots(data)>=maxSlots() then
         buying=false
@@ -704,8 +704,8 @@ local function businessPanel(pos,id,ped)
         text="[E] Buy FUPO   |   "..dollars(price).."   |   Earn "..dollars(data.career and price//PAYBACK or 25).."/min"
         if key("E") then buying=true end
     end
-    vh.draw.rect(0.22,0.83,0.46,0.062,0x101A21ED)
-    vh.draw.text(text,0.23,0.846,0.021,types.business.colour)
+    UI.box(0.22,0.83,0.46,0.062,0x101A21ED)
+    UI.text(text,0.23,0.846,0.021,types.business.colour)
     return true
 end
 local function garageMarker(show)
@@ -713,6 +713,7 @@ local function garageMarker(show)
         garageAttempted=true
         garagePin=vh.marker_add(garage,"objective")
         if garagePin==0 then garagePin=nil end
+        namePin(garagePin,types.business,"345857")
         vh.log(garagePin and "FUPO garage marker placed" or "FUPO garage marker unavailable")
     elseif not show then
         if garagePin then vh.marker_remove(garagePin) end
@@ -787,12 +788,17 @@ local function scoutPanel(pos,id)
             hint=("Collection garage   %d m %s   |   %s"):format(math.ceil(distance),direction,
                 garagePin and "pink dot" or "small garage")
         end
+        if UI.native then
+            if id~="345857" then UI.title("FUPO Auto Parts") UI.text(fupo() and "Collect in the garage behind it" or dollars(price).." at the front entrance") end
+            return
+        end
         vh.draw.rect(0.018,infoY,0.395,0.112,0x101A21ED)
         vh.draw.text(title,0.028,infoY+0.008,0.019,kind.colour)
         vh.draw.text(front.."   |   Interior "..id,0.028,infoY+0.039,0.018,0xFFFFFFFF)
         vh.draw.text(hint,0.028,infoY+0.070,0.019,0xFF98BFFF)
         return
     end
+    if UI.native then UI.title(s[1]) UI.text(kind.label) return end
     vh.draw.rect(0.018,infoY,0.355,0.080,0x101A21ED)
     local status="SCOUTING   /   Potential "..kind.label
     for i,p in ipairs(data.properties) do
@@ -801,28 +807,6 @@ local function scoutPanel(pos,id)
     vh.draw.text(status,0.028,infoY+0.008,0.018,kind.colour)
     vh.draw.text(label,0.028,infoY+0.038,0.020,0xFFFFFFFF)
 end
--- Fixed catalogue keys keep different garages separate even when they share
--- an exterior or a recycled interior ID. Coordinates are approximate map pins.
-local garages={
-    {"southside","Southside Storage",-1410.8,-1281.1},
-    {"seventh","7th Avenue",-1407,-701},
-    {"mitchell","Mitchell Auto",-5448,3598},
-    {"persistence","Persistence Rd",-1710,2634},
-    {"bolt","Store n' Bolt",-2919.3,4216.1},
-    {"wyatt","Wyatt Motors",-2680,4033},
-    {"vela","Vela Rota Drive",-6836,15},
-    {"bonita","Bonita Court",1510,2053},
-    {"atlantic","Atlantic Court",1825,1022},
-    {"station","Port Gellhorn Station",-6627,3655},
-    {"thompson","Thompson Court",1656,442},
-    {"fifteenth","NE 15th Street",-345,1706},
-    {"pegassi","Pegassi Residences",-3,-1000},
-    {"timbers","Domestic Timbers",-1825,439},
-    {"delrio","Del Rio Boulevard",-978,1369},
-    {"caledonia","Caledonia Blvd",-673,1377},
-    {"paradise","Paradise Garage",-4088,-2424},
-    {"shore","Shore Court",1949,860}
-}
 -- Where gang jobs can be: the garages and the places for sale
 local function jobPlaces()
     local out={}
@@ -925,9 +909,9 @@ local function garageOffer(g,pos,ped,id)
             end
         end
     elseif key("G") then offer={site=g,interior=id,x=pos.x,y=pos.y,z=pos.z} end
-    vh.draw.rect(0.22,0.80,0.42,0.093,0x101A21ED)
-    vh.draw.text(g[2].."  /  Stash house",0.23,0.811,0.020,types.stash.colour)
-    vh.draw.text(text,0.23,0.849,0.019,0xFFFFFFFF)
+    UI.box(0.22,0.80,0.42,0.093,0x101A21ED)
+    UI.title(g[2].."  /  Stash house",0.23,0.811,0.020,types.stash.colour)
+    UI.text(text,0.23,0.849,0.019,0xFFFFFFFF)
     return true
 end
 local lostBag,jailed=false,false
@@ -963,6 +947,7 @@ local function checkBag()
     -- Heat beside it: a big bag and high heat bring tip-offs
     local text="CARRYING  "..dollars(bag)
     local heat=heatOf()
+    if UI.native then UI.status("Carrying "..dollars(bag).."  -  Heat "..heat) return end
     local ok,w=pcall(vh.text_width,text,0.024)
     w=ok and type(w)=="number" and w or 0.15
     local hot="HEAT "..heat
@@ -1025,6 +1010,7 @@ end
 local function phoneApp()
     return require("phone")({dollars=dollars,note=note,slot=buySlot,pin=function(i) setPin(i) end,
         settings=settingRows,
+        heists=function(short) if not heists then return end if short then return heists.summary() end return heists.rows() end,
         gangs=gangs and gangs.rows,
         pickup=gangs and gangs.pickupRows,
         messages=gangs and gangs.messages,
@@ -1033,10 +1019,13 @@ local function phoneApp()
         goal=function() return goals and data.career and goals.current() or nil end,
         goals=function() return goals.rows() end,
         upgrades=function(i) local p=data.properties[i]             local out=p and (p.id=="site:villa" and extras.payoutRows() or baseRate(p) and extras.washRows(i)) or {}
+            -- What a business earned can go to BuckMe from anywhere. Cash in a stash has to be fetched, or laundered.
+            if p and p.balance>0 and baseRate(p) and extras.banks() then table.insert(out,1,{title="Transfer to BuckMe",sub=dollars(p.balance),go=function() collect(i) end}) end
             for _,r in ipairs(gangs and p and gangs.place(p,baseRate(p)) or {}) do out[#out+1]=r end
             return out
         end,
 
+        washFrom=extras.washFrom,washDeal=extras.washDeal,wash=extras.wash,
         busy=function() return locked or flight~=nil or extras.active() end,
         home=function()
             local h={rows={},total=0,carry=data.carry or 0,held=data.held or 0,heat=heatOf(),used=usedSlots(data),slots=maxSlots(),slot=slotPrice()}
@@ -1104,8 +1093,9 @@ local function frame()
     if locked then return end
     local news=gangs and gangs.line()
     if news then
-        vh.draw.rect(0.36,0.078,0.28,0.036,0x3A1030DC)
-        vh.draw.text(news,0.5,0.085,0.021,0xFFD2ECFF,1)
+        UI.goal(news)
+        UI.box(0.36,0.078,0.28,0.036,0x3A1030DC)
+        UI.old(news,0.5,0.085,0.021,0xFFD2ECFF,1)
     end
     local pos=native("ENTITY::GET_ENTITY_COORDS",ped,false)
     here=pos
@@ -1136,12 +1126,13 @@ local function frame()
     local carStash=data.properties[near].garage or data.properties[near].capacity
     if carStash and native("PED::IS_PED_IN_ANY_VEHICLE",ped,false,false,false) then menu=nil return end
     if menu and menu.index~=near then menu=nil end
-    vh.draw.rect(0.217,0.82,0.47,0.135,0x101A21DC)
+    UI.box(0.217,0.82,0.47,0.135,0x101A21DC)
     line(carStash and (dollars(data.properties[near].balance).." / "..dollars(capacityOf(data.properties[near]))) or "STASH: "..dollars(data.properties[near].balance),0.83)
-    if (data.held or 0)>0 then vh.draw.text((menu and "[H] " or "")..dollars(data.held).." from BuckMe waiting here",0.669,0.868,0.019,0x78F1BDFF,2) end
+    if (data.held or 0)>0 then UI.old((menu and "[H] " or "")..dollars(data.held).." from BuckMe waiting here",0.669,0.868,0.019,0x78F1BDFF,2) end
     local kind=category(data.properties[near])
-    vh.draw.text("Owned: "..propertyName(near).."  /  "..kind.label,0.669,0.83,0.019,kind.colour,2)
-    line(menu and not menu.mode and not menu.release and extras.ready() and "[L] Turn your backpack loot into stash cash" or "Total earned: $"..data.totalEarned.."   "..rankName(),0.865)
+    if UI.native then UI.title(propertyName(near)) if (data.held or 0)>0 then UI.text(dollars(data.held).." from BuckMe waiting") end end
+    UI.old("Owned: "..propertyName(near).."  /  "..kind.label,0.669,0.83,0.019,kind.colour,2)
+    if not UI.native then line(menu and not menu.mode and not menu.release and extras.ready() and "[L] Turn your backpack loot into stash cash" or "Total earned: $"..data.totalEarned.."   "..rankName(),0.865) end
     local hp=native("ENTITY::GET_ENTITY_HEALTH",ped)
     local max=native("PED::GET_PED_MAX_HEALTH",ped)
     if hp<=0 or (cfg.combatBlock and (max<=0 or hp*2<max)) then
@@ -1160,7 +1151,9 @@ local function frame()
             releaseProperty(req)
         end
     elseif not menu.mode then
-        vh.draw.text(((data.carry or 0)>0 and "[B] Drop bag   " or "").."[T] Take   [1] Deposit   [2] Withdraw   [4] Name   "..(carStash and "" or "[5] Type   ").."[6] Release   [Q] Close",0.227,0.905,0.018,0xFFFFFFFF)
+        -- the rest (name, type, release) is in the phone app
+        if UI.native then UI.text(((data.carry or 0)>0 and "[B] Drop bag   " or "").."[T] Take in a bag   [1] Deposit   [2] Withdraw   "..((data.held or 0)>0 and "[H] Take BuckMe cash   " or "")..(extras.ready() and "[L] Sell backpack loot   " or "").."[Q] Close") end
+        UI.old(((data.carry or 0)>0 and "[B] Drop bag   " or "").."[T] Take   [1] Deposit   [2] Withdraw   [4] Name   "..(carStash and "" or "[5] Type   ").."[6] Release   [Q] Close",0.227,0.905,0.018,0xFFFFFFFF)
         if key("1") or key("2") then
             menu.mode,menu.amount=key("1") and "Deposit" or "Withdraw",""
         elseif (data.carry or 0)>0 and key("B") then menu=nil dropOff(near)
@@ -1194,6 +1187,7 @@ local function frame()
             if key(tostring(n)) and #menu.amount<10 then menu.amount=menu.amount..n end
         end
         if key("R") then menu.amount=menu.amount:sub(1,-2) end
+        menu.amount=vh.pad_amount(menu.amount)
         if key("E") then
             if take then
                 local n=tonumber(menu.amount)
@@ -1272,7 +1266,7 @@ local function onLoad()
     data=loaded
     data=copy()
     data.pending,data.walletTransfer,data.lootTransfer,data.moneyReset=nil,nil,nil,nil
-    extras=require("extras")({note=note,key=key,native=native,dollars=dollars,copy=copy,write=write,valid=valid,commit=commit,
+    extras=require("money")({business=function(p) return baseRate(p)~=nil end,note=note,key=key,native=native,dollars=dollars,copy=copy,write=write,valid=valid,commit=commit,
         success=success,uncertain=uncertain,name=propertyName,cash=function() return inspectCash() end,
         get=function() return data end,set=function(d) data=d end,
         locked=function() return locked end,lock=function(v) locked=v end,
@@ -1306,12 +1300,12 @@ local function onLoad()
     if set then goals=gl else vh.log("Goals are off: "..tostring(gl)) end
     local heist
     local able,hs=pcall(function()
-        return require("heist")({clock=extras.clock,dollars=dollars,pay=pay,copy=copy,commit=commit,success=success,get=function() return data end,
+        return require("heist_money")({clock=extras.clock,dollars=dollars,pay=pay,copy=copy,commit=commit,success=success,get=function() return data end,
             wallet=function() local ok,w=pcall(inspectCash) return ready and ok and uint(w) and w or nil end,
             idle=function() return not locked and not flight and not extras.active() and not native("PLAYER::IS_PLAYER_ONLINE") and native("PLAYER::PLAYER_PED_ID")~=nil end})
     end)
     if able then
-        heist=hs
+        heist,heists=hs,hs
         vh.every(250,function()
             if not heist then return end
             local ok,why=pcall(heist.tick)
@@ -1319,7 +1313,7 @@ local function onLoad()
         end)
     else vh.log("Heists are off: "..tostring(hs)) end
     local linked,why=pcall(function()
-        require("saves")({note=note,valid=valid,copy=copy,get=function() return data end,
+        require("saves")({pins=function() if mapMode~="scout" and mapMode~="off" then showProperties(mapMode,true) end end,note=note,valid=valid,copy=copy,get=function() return data end,
             locked=function() return locked end,flying=function() return flight~=nil end,
             busy=function() return locked or flight~=nil end,
             restore=function(d)
@@ -1463,8 +1457,31 @@ local function onLoad()
         end
     end)
     tools:action("Start/stop cash watch",toggleWatch)
-    app=phoneApp()
-    if app then vh.log("Phone app ready") end
+    -- The phone app comes last, on its own. Drawing on the phone makes ViceHook hook the game's picture, and with Steam's overlay
+    -- in the game too that freezes it. HardmodeScreen.asi says every second whether the overlay is there: 1 yes, 0 no.
+    -- An older one says nothing, then the app comes after 8 seconds or so.
+    local steam,coming,tapped=false,false,nil
+    local function startApp()
+        if app or steam then return end
+        app=phoneApp()
+        if app then vh.log("Phone app ready") end
+    end
+    local function appOff() note("The phone app is off: a custom radio plugin might break the game. Take it out and restart.") end
+    vh.on("hardmode:screen",function(_,v)
+        if v==1 and not steam then
+            steam=true
+            if app then app.close() app=nil end
+            vh.log("Phone app off: Steam's overlay is in the game")
+            appOff()
+        elseif v==0 and not steam and not coming then coming=true vh.after(2500,startApp) end
+    end)
+    vh.on("hardmode:phone:app",function(_,v) -- its tile was pressed all the same
+        local n=type(v)=="table" and v[2]
+        if math.type(n)~="integer" then return end
+        if steam and tapped and n>tapped then appOff() end
+        tapped=n
+    end)
+    vh.after(8200,startApp)
     vh.on_frame(function() if guarded("frame")~=true then frame() end end)
     note(said or "Dirty Money loaded.")
 end

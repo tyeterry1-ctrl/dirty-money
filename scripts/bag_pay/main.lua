@@ -1,5 +1,5 @@
 -- Bag Pay: reads the carried bag, learns loot prices, and works out payments. It never changes items or money.
-local n,plan,book=vh.native,require("plan"),require("book")
+local n,plan,book=vh.native,require("payment"),require("prices")
 -- The carried bag is whatever bag sits in the bag slot. These are the kinds seen stored elsewhere too.
 local BAGS={[0x0f8b3aa4]=true,[0x8c703474]=true}
 local HOLDER,BAG_SLOT,LOOT_SLOT=0xadd53a2d,0x2a0de6f6,0xe2f17c38
@@ -288,6 +288,9 @@ shop:action("Any amount",function()
 end)
 -- Cheap check every few seconds: only the bag's own children. A full walk only to find the bag again.
 local current,told,idle=nil,{},0
+-- What the note has asked about before: once per kind of loot, also after a restart
+for _,x in ipairs(type(vh.store.get("asked"))=="table" and vh.store.get("asked") or {}) do local id=tonumber(x,16) if id then told[id]=true end end
+local function asked() local t={} for id in pairs(told) do t[#t+1]=("%08x"):format(id) end table.sort(t) pcall(vh.store.set,"asked",t) end
 local function watch()
     if waiting then return end
     local inv=inventory()
@@ -306,7 +309,7 @@ local function watch()
                 for _,s in ipairs(missing) do
                     if not told[s.id] then notify=s.id told[s.id]=true end
                 end
-                if notify then vh.notify(("New loot %08X. Enter the total shown on the HUD in Bag Pay."):format(notify)) end
+                if notify then asked() vh.notify(("New loot %08X. Enter the total shown on the HUD in Bag Pay."):format(notify)) end
             end
             return
         end
